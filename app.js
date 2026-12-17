@@ -1094,7 +1094,9 @@ function forumEcouter() {
     forumEtat('Connexion…');
     F.ecoute = fb.onSnapshot(q, snap => {
       F.plein = snap.docs.length >= F.limite;
-      F.messages = snap.docs.map(d => Object.assign({ id: d.id }, d.data({ serverTimestamps: 'estimate' }))).reverse();
+      const limiteDate = Date.now() - 30 * 24 * 3600 * 1000;   /* le forum n'affiche que le dernier mois */
+      F.messages = snap.docs.map(d => Object.assign({ id: d.id }, d.data({ serverTimestamps: 'estimate' })))
+        .filter(m => !m.cree || !m.cree.toMillis || m.cree.toMillis() >= limiteDate).reverse();
       forumEtat(snap.metadata.fromCache && !navigator.onLine ? 'Hors ligne · derniers messages connus' : 'En direct · ' + F.messages.length + ' message' + (F.messages.length > 1 ? 's' : ''));
       forumListe();
     }, () => forumEtat('Connexion impossible pour l\'instant'));

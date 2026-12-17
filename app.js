@@ -198,10 +198,13 @@ function rendreEcurie() {
       <a href="#" data-va="carnet" data-sous="travail" class="tuile" style="background-image:url(img/tuile-soins.jpg)"><span>Soins</span></a>
     </div></div>
   <div class="section"><h2>À ne pas oublier</h2>
-    <div class="liste">${r.length ? r.map(x => `<div><span>${esc(x.titre)}</span><span style="font-size:13px;font-weight:600;color:${joursAvant(x.date) <= 7 ? '#a35d00' : 'var(--doux)'}">${quand(x.date)}</span></div>`).join('') : '<div><span class="petit">Aucun rendez-vous. Ajoute les soins dans le Carnet.</span></div>'}</div>
+    <div class="liste">${r.length ? r.map((x, i) => `<div><span>${esc(x.titre)}</span><span style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;font-weight:600;color:${joursAvant(x.date) <= 7 ? '#a35d00' : 'var(--doux)'}">${quand(x.date)}</span><button class="suppr" data-eagenda="${i}" aria-label="Ajouter à mon agenda" style="font-size:18px">📅</button></span></div>`).join('') : '<div><span class="petit">Aucun rendez-vous. Ajoute les soins dans le Carnet.</span></div>'}</div>
+    ${boutonRappels()}
   </div>
   <p style="margin:6px 0 18px;text-align:center;font-size:12px;letter-spacing:.3px;color:var(--doux)">Tagada · © Ducoeur J.</p>`;
   $('#vers-fiche').onclick = e => { e.preventDefault(); aller('carnet', 'fiche'); };
+  const br = $('#e-rappels'); if (br) br.onclick = activerRappels;
+  $$('[data-eagenda]').forEach(b => b.onclick = () => { const x = r[+b.dataset.eagenda]; if (x) ajouterAgenda(x.titre + ' – ' + nomCheval(), x.date, ''); });
   lierChevaux($('#ecurie-contenu'));
   $$('[data-va]', $('#ecurie-contenu')).forEach(a => a.onclick = e => { e.preventDefault(); aller(a.dataset.va, a.dataset.sous); });
 }
@@ -251,8 +254,10 @@ function initCarte() {
   const relief = coucheCarte('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, subdomains: 'abc', attribution: '© OpenStreetMap, © OpenTopoMap' });
   const equi = coucheCarte('https://tile.waymarkedtrails.org/riding/{z}/{x}/{y}.png', { maxZoom: 18, opacity: 0.9, attribution: 'Pistes cavalières : © waymarkedtrails.org' }).addTo(B.carte);
   B.membres = L.layerGroup().addTo(B.carte);
-  L.control.layers({ 'Plan': plan, 'Relief et sentiers': relief }, { 'Pistes cavalières balisées (violet)': equi, 'Itinéraires des membres (orange)': B.membres }, { position: 'topright' }).addTo(B.carte);
-  setTimeout(() => { chargerCommunaute(); majCoucheMembres(); }, 1500);
+  B.reperes = L.layerGroup().addTo(B.carte);
+  L.control.layers({ 'Plan': plan, 'Relief et sentiers': relief }, { 'Pistes cavalières balisées (violet)': equi, 'Itinéraires des membres (orange)': B.membres, 'Points utiles (📍)': B.reperes }, { position: 'topright' }).addTo(B.carte);
+  B.carte.on('popupopen', lierPopupRepere);
+  setTimeout(() => { chargerCommunaute(); majCoucheMembres(); chargerReperes(); }, 1500);
   L.control.zoom({ position: 'bottomright' }).addTo(B.carte);
   B.trace = L.polyline([], { color: '#2b1d13', weight: 5 }).addTo(B.carte);
   B.point = L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2b7bd6', fillOpacity: 1 });
@@ -327,7 +332,9 @@ function rendreBalade() {
   if (!$('#carte', el)) {
     el.innerHTML = `<div style="position:relative"><div id="carte"></div>
       <button id="recentrer" aria-label="Me recentrer" style="position:absolute;left:12px;bottom:34px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4a2e1c" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></div>
+      <button id="b-repere" aria-label="Ajouter un point utile" style="position:absolute;left:12px;bottom:90px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);font-size:22px">📍</button></div>
       <div id="balade-panneau"></div>`;
+    $('#b-repere').onclick = ajouterRepere;
     $('#recentrer').onclick = () => { B.suivre = true; const ll = B.point.getLatLng(); if (ll.lat && B.carte.hasLayer(B.point)) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); /* hors balade : on redemande toujours la position, avec un message qui donne la précision */ if (B.watch == null) localiser(true); else toast('Position GPS : ±' + Math.round(B.precision || 0) + ' m'); };
     setTimeout(initCarte, 30);
   } else if (B.carte) setTimeout(() => B.carte.invalidateSize(), 30);
@@ -339,12 +346,14 @@ function panneauBalade() {
     const dern = D.sorties.filter(s => s.type === 'balade').slice(-3).reverse();
     p.innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:12px">
       ${P.guide ? `<div class="alerte" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span><strong>Parcours à suivre :</strong><br>${esc(P.guide.nom)} · ${km(P.guide.distance)} km</span><button class="btn contour" id="g-stop" style="width:auto;height:40px;font-size:14px">Retirer</button></div>` : `<button class="btn contour" id="g-choisir" style="height:44px;font-size:15px">Suivre un parcours enregistré</button>`}
+      <div id="b-meteo" class="carte-blanche" style="font-size:15px">⛅ Météo : chargement…</div>
       <button class="btn foret" id="partir">Partir avec ${esc(nomCheval())}</button>
       <div class="alerte"><strong>À cheval en forêt wallonne :</strong> routes et chemins (plus d'1 m de large) autorisés ; sentiers étroits interdits, sauf balisage spécial. En période de chasse, respectez les panneaux rouges.</div>
       <p class="petit" style="margin:0">Garde le téléphone dans une poche fermée ou une sacoche bien fixée : l'application reconnaît les allures grâce aux secousses. L'écran reste allumé pendant la balade (tu peux baisser la luminosité).</p>
       ${dern.length ? `<h2 style="margin:6px 0 0">Dernières balades</h2><div class="liste">${dern.map(s => `<div><span>${dateFr(s.debut)}<br><span class="petit">${km(s.distance)} km · ${duree(s.duree)} · ${nb(s.kcal)} kcal</span></span><button class="btn contour" data-garder="${s.id}" style="width:auto;height:40px;font-size:13px;padding:0 10px">Enregistrer le parcours</button></div>`).join('')}</div>` : ''}
     </div>`;
     $('#partir').onclick = demarrerBalade;
+    afficherMeteo();
     const gs = $('#g-stop'); if (gs) gs.onclick = arreterGuide;
     const gc = $('#g-choisir'); if (gc) gc.onclick = () => { if (!D.itineraires.length) { toast('Aucun parcours enregistré pour l\'instant.'); return; } aller('parcours'); };
     $$('[data-garder]', p).forEach(b => b.onclick = () => { const x = D.sorties.find(y => y.id === b.dataset.garder); if (x) enregistrerParcours(x.trace, 'Balade du ' + dateFr(x.debut)); });
@@ -898,7 +907,7 @@ function vueTravail() {
     <label class="champ">Consigne (du vétérinaire)<input id="r-cons" value="${esc(R.consigne)}" placeholder="ex. 30 min de pas, 10 min de trot léger"></label>` : '<div class="petit">Pour suivre la reprise après une blessure, semaine par semaine.</div>'}
   </div></div>
   <div class="section"><h2>Soins et rendez-vous</h2>
-    <div class="liste">${soins.length ? soins.map(s => `<div style="${s.date < aujourdHui() ? 'opacity:.6' : ''}"><span><b style="color:${s.date >= aujourdHui() ? '#a35d00' : 'inherit'}">${dateFr(s.date)}</b><br>${esc(s.type)}${s.note ? ' : ' + esc(s.note) : ''}</span><button class="suppr" data-sup="${s.id}" aria-label="Supprimer">×</button></div>`).join('') : '<div><span class="petit">Aucun soin noté pour l\'instant.</span></div>'}</div>
+    <div class="liste">${soins.length ? soins.map(s => `<div style="${s.date < aujourdHui() ? 'opacity:.6' : ''}"><span><b style="color:${s.date >= aujourdHui() ? '#a35d00' : 'inherit'}">${dateFr(s.date)}</b><br>${esc(s.type)}${s.note ? ' : ' + esc(s.note) : ''}</span><span style="display:flex;gap:6px;align-items:center">${s.date >= aujourdHui() ? `<button class="suppr" data-agenda="${s.id}" aria-label="Ajouter à mon agenda" style="font-size:18px">📅</button>` : ''}<button class="suppr" data-sup="${s.id}" aria-label="Supprimer">×</button></span></div>`).join('') : '<div><span class="petit">Aucun soin noté pour l\'instant.</span></div>'}</div>
     <button class="btn laiton" id="c-ajout" style="margin-top:10px">Ajouter un soin ou un rendez-vous</button></div>
   ${hist.length ? `<div class="section"><h2>Dernières séances</h2><div class="liste">${hist.map(s => `<div><span>${dateFr(s.debut)} · ${s.type === 'balade' ? 'Balade' : s.type === 'concours' ? 'Concours' : 'Jumping'}<br><span class="petit">${s.type === 'balade' ? km(s.distance) + ' km · ' + duree(s.duree) + ' · ' + nb(s.kcal) + ' kcal' : duree(s.duree) + ' · ' + nb(s.points) + ' pts · ' + nb(s.sauts) + ' sauts'}</span></span><button class="suppr" data-supsortie="${s.id}" aria-label="Supprimer">×</button></div>`).join('')}</div></div>` : ''}`;
   $('#r-actif').onchange = e => { R.actif = e.target.checked; if (R.actif && !R.debut) R.debut = aujourdHui(); sauver(); vueTravail(); };
@@ -907,6 +916,7 @@ function vueTravail() {
     $('#r-sem').onchange = e => { const v = parseInt(e.target.value, 10); if (v >= 1 && v <= 52) R.semaines = v; sauver(); vueTravail(); };
     $('#r-cons').onchange = e => { R.consigne = e.target.value; sauver(); };
   }
+  $$('[data-agenda]').forEach(b => b.onclick = () => { const x = D.soins.find(y => y.id === b.dataset.agenda); if (x) ajouterAgenda(x.type + ' – ' + nomCheval(), x.date, x.note); });
   $$('[data-sup]').forEach(b => b.onclick = () => confirmer('Supprimer ce soin ?', () => { D.soins = D.soins.filter(s => s.id !== b.dataset.sup); sauver(); vueTravail(); }, 'Supprimer'));
   $$('[data-supsortie]').forEach(b => b.onclick = () => confirmer('Supprimer cette séance ?', () => { D.sorties = D.sorties.filter(s => s.id !== b.dataset.supsortie); D.concours = D.concours.filter(s => s.id !== b.dataset.supsortie); sauver(); vueTravail(); }, 'Supprimer'));
   $('#c-ajout').onclick = () => fenetre(`<h2>Nouveau soin ou rendez-vous</h2>
@@ -1218,14 +1228,16 @@ function rendreCommunaute() {
       ${liste.map(x => { const a = deja(x.id), moi = x.uid === F.uid; return `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
         <div><div class="titre" style="font-weight:800;font-size:18px">${esc(x.nom)}</div>
         <div class="petit">Itinéraire de ${moi ? 'toi' : esc(x.auteur || 'un membre')} · ${km(x.distance)} km${x.loin != null ? ' · à ' + km(x.loin) + ' km de toi' : ''}</div>
-        ${x.note ? `<div style="font-size:14px;color:#4f3b2d;margin-top:4px">${esc(x.note)}</div>` : ''}</div>
+        ${x.note ? `<div style="font-size:14px;color:#4f3b2d;margin-top:4px">${esc(x.note)}</div>` : ''}${ligneAvis(x.id)}</div>
         <div class="rang" style="grid-template-columns:1fr 52px">
           ${a ? `<button class="btn foret" data-csuivre="${esc(x.id)}" style="height:44px;font-size:15px">Suivre</button>` : `<button class="btn laiton" data-cajout="${esc(x.id)}" style="height:44px;font-size:15px">Ajouter à mes parcours</button>`}
           <button class="btn contour" data-cplus="${esc(x.id)}" style="height:44px;font-size:18px;padding:0" aria-label="Plus d'options">⋯</button></div>
+        <button class="btn contour" data-avis="${esc(x.id)}" data-avisnom="${esc(x.nom)}" style="height:40px;font-size:14px">💬 Donner un avis sur l'état du chemin</button>
       </div>`; }).join('')}
       ${PC.liste ? '<button class="btn contour" id="c-maj">Actualiser la liste</button>' : ''}
     </div>`;
   lierOnglets(el);
+  lierAvis(el, rendreCommunaute);
   const t = idd => (PC.liste || []).find(x => x.id === idd);
   const cm = $('#c-maj'); if (cm) cm.onclick = () => { PC.liste = null; chargerCommunaute(true); rendreCommunaute(); };
   $$('[data-cajout]', el).forEach(b => b.onclick = () => {
@@ -1261,6 +1273,236 @@ function majCoucheMembres() {
       .bindPopup(`<strong>${esc(x.nom)}</strong><br>Itinéraire de ${esc(x.uid === F.uid ? 'toi' : (x.auteur || 'un membre'))} · ${km(x.distance)} km<br><span style="font-size:12px">Pour le suivre : onglet Parcours › Itinéraires des membres</span>`)
       .addTo(B.membres);
   });
+}
+
+/* ---------- POINTS UTILES (repères partagés sur la carte) ---------- */
+const TYPES_REPERE = [
+  { k: 'eau', e: '💧', t: 'Point d\'eau pour les chevaux' }, { k: 'danger', e: '⚠️', t: 'Passage dangereux' },
+  { k: 'gue', e: '🌊', t: 'Gué' }, { k: 'ferme', e: '⛔', t: 'Chemin fermé' }, { k: 'prive', e: '🚫', t: 'Propriété privée' },
+  { k: 'attache', e: '🐴', t: 'Endroit pour attacher' }, { k: 'vue', e: '👀', t: 'Beau point de vue' }, { k: 'autre', e: '📌', t: 'Autre' }];
+const typeRepere = k => TYPES_REPERE.find(x => x.k === k) || TYPES_REPERE[TYPES_REPERE.length - 1];
+const RP = { liste: null, charge: false };
+function ilYa(ts) {
+  const t = ts && ts.toMillis ? ts.toMillis() : +ts; if (!t) return '';
+  const j = Math.floor((Date.now() - t) / 86400000);
+  return j <= 0 ? "aujourd'hui" : j === 1 ? 'hier' : 'il y a ' + j + ' jours';
+}
+function chargerReperes(force) {
+  if (RP.charge || (RP.liste && !force)) return;
+  RP.charge = true;
+  forumDemarrer().then(() => { const fb = window.TagadaFirebase; return fb.getDocs(fb.query(fb.collection(F.db, 'reperes'), fb.orderBy('cree', 'desc'), fb.limit(500))); })
+    .then(snap => { RP.liste = snap.docs.map(d => Object.assign({ id: d.id }, d.data({ serverTimestamps: 'estimate' }))); })
+    .catch(() => {})
+    .then(() => { RP.charge = false; majCoucheReperes(); });
+}
+function majCoucheReperes() {
+  if (!B.reperes || !RP.liste) return;
+  B.reperes.clearLayers();
+  const fo = forumD();
+  RP.liste.filter(x => !fo.masques.includes('r:' + x.id) && isFinite(x.lat) && isFinite(x.lon)).forEach(x => {
+    const ty = typeRepere(x.type), moi = x.uid === F.uid;
+    const icone = L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
+      html: `<div style="width:34px;height:34px;border-radius:50%;background:#fff;border:2px solid #4a2e1c;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 1px 4px rgba(0,0,0,.35)">${ty.e}</div>` });
+    L.marker([x.lat, x.lon], { icon: icone }).bindPopup(`<div style="font-size:14px;min-width:180px"><strong>${ty.e} ${esc(ty.t)}</strong>
+      ${x.note ? `<br>${esc(x.note)}` : ''}<br><span style="font-size:12px;color:#6b5444">par ${moi ? 'toi' : esc(x.auteur || 'un membre')} · ${ilYa(x.cree)}</span><br>
+      ${moi ? `<button data-rsup="${esc(x.id)}" style="margin-top:8px;padding:6px 10px;border-radius:8px;border:1px solid #a33;background:#fff;color:#a33">Supprimer mon repère</button>`
+        : `<button data-rsig="${esc(x.id)}" style="margin-top:8px;padding:6px 10px;border-radius:8px;border:1px solid #4a2e1c;background:#fff;color:#4a2e1c">Signaler / cacher</button>`}</div>`).addTo(B.reperes);
+  });
+}
+function lierPopupRepere(e) {
+  const el = e.popup.getElement(); if (!el) return;
+  const sup = el.querySelector('[data-rsup]'), sig = el.querySelector('[data-rsig]');
+  if (sup) sup.onclick = () => { const idr = sup.dataset.rsup; B.carte.closePopup(); confirmer('Supprimer ce repère pour tout le monde ?', () => {
+    const fb = window.TagadaFirebase;
+    fb.deleteDoc(fb.doc(F.db, 'reperes', idr)).then(() => { RP.liste = RP.liste.filter(x => x.id !== idr); majCoucheReperes(); toast('Repère supprimé'); }).catch(() => toast('Suppression impossible pour l\'instant.'));
+  }, 'Supprimer'); };
+  if (sig) sig.onclick = () => { const idr = sig.dataset.rsig; B.carte.closePopup(); confirmer('Signaler ce repère (faux, dépassé ou déplacé) ? Il sera caché sur ton téléphone.', () => {
+    const fo = forumD(), fb = window.TagadaFirebase; fo.masques.push('r:' + idr); sauver(); majCoucheReperes();
+    fb.addDoc(fb.collection(F.db, 'signalements'), { message: 'repere:' + idr, uid: F.uid, cree: fb.serverTimestamp() }).then(() => toast('Merci, le repère est signalé.')).catch(() => toast('Repère caché.'));
+  }, 'Signaler'); };
+}
+function ajouterRepere() {
+  if (!B.carte) return;
+  const fo = forumD(); if (!fo.pseudo) { demanderPseudo(ajouterRepere); return; }
+  const pos = B.point && B.carte.hasLayer(B.point) ? B.point.getLatLng() : null;
+  const ll = pos && pos.lat ? pos : B.carte.getCenter();
+  fenetre(`<h2>📍 Ajouter un point utile</h2>
+    <p style="margin:0 0 8px">Il sera placé <b>${pos && pos.lat ? 'à ta position actuelle' : 'au centre de la carte'}</b> et visible par tous les cavaliers de Tagada.</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${TYPES_REPERE.map((x, i) => `<label style="display:flex;gap:8px;align-items:center;padding:8px;border:1px solid #e3d6c6;border-radius:10px;font-size:14px"><input type="radio" name="rp-type" value="${x.k}" ${i === 0 ? 'checked' : ''} style="accent-color:var(--cuir)">${x.e} ${esc(x.t)}</label>`).join('')}</div>
+    <label class="champ" style="margin-top:10px">Précision (facultatif)<input id="rp-note" maxlength="120" placeholder="ex. abreuvoir près de la barrière"></label>
+    <div class="rang r2" style="margin-top:10px"><button class="btn contour" id="rp-non">Annuler</button><button class="btn laiton" id="rp-oui">Ajouter</button></div>`, b => {
+    $('#rp-non', b).onclick = fermer;
+    $('#rp-oui', b).onclick = () => {
+      const type = ($('input[name="rp-type"]:checked', b) || {}).value || 'autre', note = $('#rp-note', b).value.trim().slice(0, 120);
+      fermer();
+      forumDemarrer().then(() => { const fb = window.TagadaFirebase;
+        return fb.addDoc(fb.collection(F.db, 'reperes'), { type, note, lat: +ll.lat.toFixed(5), lon: +ll.lng.toFixed(5), auteur: forumD().pseudo, uid: F.uid, cree: fb.serverTimestamp() }); })
+        .then(ref => { (RP.liste = RP.liste || []).unshift({ id: ref.id, type, note, lat: +ll.lat.toFixed(5), lon: +ll.lng.toFixed(5), auteur: forumD().pseudo, uid: F.uid, cree: Date.now() }); majCoucheReperes(); toast('Point utile ajouté pour tout le monde ✓'); })
+        .catch(() => toast(navigator.onLine ? 'Le repère n\'a pas pu être enregistré.' : 'Pas de réseau : réessaie plus tard.'));
+    };
+  });
+}
+
+/* ---------- AVIS SUR L'ÉTAT DES CHEMINS ---------- */
+const ETATS_AVIS = [{ k: 'bon', e: '✅', t: 'Praticable' }, { k: 'boue', e: '🟤', t: 'Boueux' }, { k: 'obstacle', e: '🌳', t: 'Arbre tombé / obstacle' }, { k: 'ferme', e: '⛔', t: 'Fermé (chasse, travaux…)' }];
+const etatAvis = k => ETATS_AVIS.find(x => x.k === k) || ETATS_AVIS[0];
+const AV = { liste: null, charge: false };
+function chargerAvis(ensuite) {
+  if (AV.charge) return; if (AV.liste) { return; }
+  AV.charge = true;
+  forumDemarrer().then(() => { const fb = window.TagadaFirebase; return fb.getDocs(fb.query(fb.collection(F.db, 'avis'), fb.orderBy('cree', 'desc'), fb.limit(300))); })
+    .then(snap => { AV.liste = snap.docs.map(d => Object.assign({ id: d.id }, d.data({ serverTimestamps: 'estimate' }))); })
+    .catch(() => { AV.liste = []; })
+    .then(() => { AV.charge = false; if (ensuite) ensuite(); });
+}
+function avisDe(cible) {
+  const limite = Date.now() - 60 * 86400000;
+  return (AV.liste || []).filter(a => a.cible === cible && (!a.cree || !a.cree.toMillis || a.cree.toMillis() >= limite));
+}
+function ligneAvis(cible) {
+  const l = avisDe(cible); if (!l.length) return '';
+  const a = l[0], e = etatAvis(a.etat);
+  return `<div style="font-size:14px;margin-top:6px;padding:6px 10px;border-radius:10px;background:#f6efe6">${e.e} <b>${esc(e.t)}</b> · ${ilYa(a.cree)}${a.note ? ' · ' + esc(a.note) : ''}<span class="petit"> (${l.length} avis)</span></div>`;
+}
+function lierAvis(el, rafraichir) {
+  if (!AV.liste) chargerAvis(() => { if (ecranActif === 'parcours') rafraichir(); });
+  $$('[data-avis]', el).forEach(b => b.onclick = () => donnerAvis(b.dataset.avis, b.dataset.avisnom, rafraichir));
+}
+function donnerAvis(cible, nom, rafraichir) {
+  const fo = forumD(); if (!fo.pseudo) { demanderPseudo(() => donnerAvis(cible, nom, rafraichir)); return; }
+  const anciens = avisDe(cible).slice(0, 4);
+  fenetre(`<h2>💬 État du chemin</h2><p style="margin:0 0 8px"><b>${esc(nom)}</b></p>
+    ${anciens.length ? `<div class="liste" style="margin-bottom:10px">${anciens.map(a => { const e = etatAvis(a.etat); return `<div><span>${e.e} ${esc(e.t)}${a.note ? ' : ' + esc(a.note) : ''}<br><span class="petit">par ${esc(a.uid === F.uid ? 'toi' : (a.auteur || 'un membre'))} · ${ilYa(a.cree)}</span></span></div>`; }).join('')}</div>` : '<p class="petit" style="margin:0 0 10px">Aucun avis récent sur ce chemin.</p>'}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${ETATS_AVIS.map((x, i) => `<label style="display:flex;gap:8px;align-items:center;padding:8px;border:1px solid #e3d6c6;border-radius:10px;font-size:14px"><input type="radio" name="av-etat" value="${x.k}" ${i === 0 ? 'checked' : ''} style="accent-color:var(--cuir)">${x.e} ${esc(x.t)}</label>`).join('')}</div>
+    <label class="champ" style="margin-top:10px">Précision (facultatif)<input id="av-note" maxlength="120" placeholder="ex. gros arbre au km 3"></label>
+    <div class="rang r2" style="margin-top:10px"><button class="btn contour" id="av-non">Annuler</button><button class="btn laiton" id="av-oui">Envoyer</button></div>`, b => {
+    $('#av-non', b).onclick = fermer;
+    $('#av-oui', b).onclick = () => {
+      const etat = ($('input[name="av-etat"]:checked', b) || {}).value || 'bon', note = $('#av-note', b).value.trim().slice(0, 120);
+      fermer();
+      forumDemarrer().then(() => { const fb = window.TagadaFirebase;
+        return fb.addDoc(fb.collection(F.db, 'avis'), { cible, etat, note, auteur: forumD().pseudo, uid: F.uid, cree: fb.serverTimestamp() }); })
+        .then(ref => { (AV.liste = AV.liste || []).unshift({ id: ref.id, cible, etat, note, auteur: forumD().pseudo, uid: F.uid, cree: Date.now() }); toast('Merci pour ton avis ✓'); if (ecranActif === 'parcours') rafraichir(); })
+        .catch(() => toast(navigator.onLine ? 'L\'avis n\'a pas pu être envoyé.' : 'Pas de réseau : réessaie plus tard.'));
+    };
+  });
+}
+
+/* ---------- AGENDA DU TÉLÉPHONE : le rappel sonne même quand Tagada est fermé ---------- */
+function ajouterAgenda(titre, date, note) {
+  const j = String(date).replace(/-/g, ''); if (!/^\d{8}$/.test(j)) return;
+  const desc = (note ? note + '\n' : '') + 'Rappel ajouté depuis Tagada.';
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (iphone) {
+    const t = x => String(x).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+    const maintenant = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Tagada//FR', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
+      'UID:' + id() + '@tagada', 'DTSTAMP:' + maintenant, 'DTSTART:' + j + 'T090000', 'DTEND:' + j + 'T100000',
+      'SUMMARY:' + t('🐴 ' + titre), 'DESCRIPTION:' + t(desc),
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + t(titre), 'TRIGGER:-P3D', 'END:VALARM',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + t(titre), 'TRIGGER:-PT1H', 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    try { location.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' })); }
+    catch (e) { enregistrerFichier('rappel-tagada.ics', ics, 'text/calendar'); }
+    return;
+  }
+  const url = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent('🐴 ' + titre)
+    + '&dates=' + j + 'T090000/' + j + 'T100000&ctz=Europe/Brussels&details='
+    + encodeURIComponent(desc + '\nAstuce : ajoute une notification « 3 jours avant » avant d\'enregistrer.');
+  const w = window.open(url, '_blank'); if (!w) location.href = url;
+  toast('Google Agenda s\'ouvre : vérifie la notification, puis touche « Enregistrer ».');
+}
+
+/* ---------- RAPPELS DE SOINS (notification à l'ouverture de Tagada) ---------- */
+function rappelsTous() {
+  const liste = [], paquets = [paquetActif()].concat(D.autres || []);
+  paquets.forEach(pk => {
+    const c = pk.cheval || {}, nom = c.nom || 'ton cheval';
+    if (c.vaccinProchain) liste.push({ date: c.vaccinProchain, titre: 'Rappel de vaccin', nom });
+    if (c.vermifugeProchain) liste.push({ date: c.vermifugeProchain, titre: 'Vermifuge', nom });
+    (pk.soins || []).forEach(s => { if (s.date) liste.push({ date: s.date, titre: s.type + (s.note ? ' : ' + s.note : ''), nom }); });
+  });
+  return liste.filter(r => { const j = joursAvant(r.date); return j >= 0 && j <= 3; });
+}
+const notifPossible = () => 'Notification' in window && !natif;
+function boutonRappels() {
+  if (!notifPossible() || Notification.permission === 'granted') return '';
+  if (Notification.permission === 'denied') return '<p class="petit" style="margin:8px 0 0">🔕 Les notifications sont bloquées pour Tagada dans les réglages du téléphone.</p>';
+  return '<button class="btn contour" id="e-rappels" style="margin-top:10px;height:44px;font-size:15px">🔔 Me prévenir des soins à venir</button>';
+}
+function activerRappels() {
+  if (!notifPossible()) return;
+  Notification.requestPermission().then(r => {
+    if (r === 'granted') { toast('Rappels activés : Tagada te préviendra 3 jours avant chaque soin.'); verifierRappels(true); }
+    else toast('Rappels non activés.');
+    if (ecranActif === 'ecurie') rendreEcurie();
+  }).catch(() => {});
+}
+function notifier(titre, corps, tag) {
+  const o = { body: corps, icon: 'icones/icone-192.png', badge: 'icones/icone-192.png', tag };
+  const direct = () => { try { new Notification(titre, o); } catch (e) {} };
+  if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+    navigator.serviceWorker.getRegistration().then(reg => { if (reg && reg.showNotification) reg.showNotification(titre, o).catch(direct); else direct(); }).catch(direct);
+  } else direct();
+}
+function verifierRappels(forcer) {
+  if (!notifPossible() || Notification.permission !== 'granted') return;
+  const deja = D.reglages.notifs = D.reglages.notifs || {}, auj = aujourdHui();
+  rappelsTous().forEach(r => {
+    const cle = r.nom + '|' + r.titre + '|' + r.date;
+    if (deja[cle] === auj && !forcer) return;
+    deja[cle] = auj;
+    notifier('Tagada · ' + r.nom, r.titre + ' : ' + quand(r.date) + ' (' + dateFr(r.date) + ')', cle);
+  });
+  Object.keys(deja).forEach(k => { if (k.split('|').pop() < auj) delete deja[k]; });
+  sauver();
+}
+
+/* ---------- MÉTÉO AVANT LA BALADE (Open-Meteo, gratuit, sans compte) ---------- */
+const METEO = { donnees: null, quand: 0, charge: false };
+const CODES_METEO = { 0: ['☀️', 'Ciel dégagé'], 1: ['🌤️', 'Plutôt dégagé'], 2: ['⛅', 'Partiellement nuageux'], 3: ['☁️', 'Couvert'], 45: ['🌫️', 'Brouillard'], 48: ['🌫️', 'Brouillard givrant'],
+  51: ['🌦️', 'Bruine légère'], 53: ['🌦️', 'Bruine'], 55: ['🌧️', 'Bruine forte'], 56: ['🌧️', 'Bruine verglaçante'], 57: ['🌧️', 'Bruine verglaçante'],
+  61: ['🌦️', 'Pluie faible'], 63: ['🌧️', 'Pluie'], 65: ['🌧️', 'Forte pluie'], 66: ['🌧️', 'Pluie verglaçante'], 67: ['🌧️', 'Pluie verglaçante'],
+  71: ['🌨️', 'Neige faible'], 73: ['🌨️', 'Neige'], 75: ['❄️', 'Forte neige'], 77: ['🌨️', 'Grains de neige'], 80: ['🌦️', 'Averses'], 81: ['🌧️', 'Averses'], 82: ['⛈️', 'Fortes averses'],
+  85: ['🌨️', 'Averses de neige'], 86: ['❄️', 'Fortes averses de neige'], 95: ['⛈️', 'Orage'], 96: ['⛈️', 'Orage avec grêle'], 99: ['⛈️', 'Orage avec grêle'] };
+function conseilMeteo(m) {
+  const c = m.current, code = c.weather_code, rafales = c.wind_gusts_10m || 0, t = c.temperature_2m;
+  const pluie = Math.max(0, ...((m.hourly && m.hourly.precipitation_probability) || [0]).slice(0, 3));
+  if ([95, 96, 99].includes(code)) return ['danger', '⚡ Orage : reste à l\'écurie, ne pars pas en forêt.'];
+  if (rafales >= 60) return ['danger', '🌬️ Rafales fortes : évite la forêt (risque de chutes de branches).'];
+  if ([56, 57, 66, 67].includes(code) || t <= 0) return ['alerte', '🧊 Risque de gel : sols glissants, prudence sur l\'asphalte.'];
+  if (t >= 28) return ['alerte', '🥵 Chaleur : pars tôt ou tard, prévois des pauses et de l\'eau pour le cheval.'];
+  if (pluie >= 70) return ['alerte', '🌧️ Pluie probable dans les 3 prochaines heures.'];
+  if (rafales >= 45) return ['alerte', '🌬️ Vent assez fort : cheval possiblement plus nerveux.'];
+  return ['ok', '👍 Bonnes conditions pour sortir.'];
+}
+function afficherMeteo() {
+  const el = $('#b-meteo'); if (!el) return;
+  if (METEO.donnees && Date.now() - METEO.quand < 15 * 60000) { dessinerMeteo(); return; }
+  if (METEO.charge) return; METEO.charge = true;
+  const chercher = ll => fetch('https://api.open-meteo.com/v1/forecast?latitude=' + ll[0].toFixed(3) + '&longitude=' + ll[1].toFixed(3)
+      + '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m&hourly=precipitation_probability&forecast_hours=4&timezone=auto')
+    .then(r => { if (!r.ok) throw 0; return r.json(); })
+    .then(j => { METEO.donnees = j; METEO.quand = Date.now(); });
+  const pt = B.point && B.carte && B.carte.hasLayer(B.point) ? B.point.getLatLng() : null;
+  new Promise(ok => {
+    if (pt && pt.lat) { ok([pt.lat, pt.lng]); return; }
+    try { navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude, p.coords.longitude]), () => ok([50.15, 4.43]), { enableHighAccuracy: false, maximumAge: 900000, timeout: 8000 }); } catch (e) { ok([50.15, 4.43]); }
+  }).then(chercher).catch(() => { METEO.erreur = true; }).then(() => { METEO.charge = false; dessinerMeteo(); });
+}
+function dessinerMeteo() {
+  const el = $('#b-meteo'); if (!el) return;
+  const m = METEO.donnees;
+  if (!m || !m.current) { el.innerHTML = '⛅ Météo indisponible pour l\'instant (pas de réseau ?).'; return; }
+  const c = m.current, [ic, txt] = CODES_METEO[c.weather_code] || ['🌡️', ''];
+  const pluie = Math.max(0, ...((m.hourly && m.hourly.precipitation_probability) || [0]).slice(0, 3));
+  const [niv, conseil] = conseilMeteo(m);
+  const couleur = niv === 'danger' ? '#a3231a' : niv === 'alerte' ? '#a35d00' : '#2f5d3a';
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:12px"><span style="font-size:36px;line-height:1">${ic}</span>
+    <div><b style="font-size:20px">${Math.round(c.temperature_2m)} °C</b> <span class="petit">(ressenti ${Math.round(c.apparent_temperature)} °C)</span><br>
+    <span>${esc(txt)} · vent ${Math.round(c.wind_speed_10m)} km/h${c.wind_gusts_10m ? ', rafales ' + Math.round(c.wind_gusts_10m) : ''} · pluie ${pluie} % (3 h)</span></div></div>
+    <div style="margin-top:8px;font-weight:600;color:${couleur}">${conseil}</div>
+    <div class="petit" style="margin-top:4px;opacity:.7">Météo : Open-Meteo.com</div>`;
 }
 
 /* ---------- PISTES OFFICIELLES : itinéraires équestres balisés d'OpenStreetMap ---------- */
@@ -1333,15 +1575,17 @@ function rendrePistes() {
       ${PO.charge ? '' : liste.map(x => { const a = deja(x.id); return `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
         <div style="display:flex;gap:10px;align-items:center"><span style="flex:none;width:18px;height:18px;border-radius:50%;background:${x.couleur};border:3px solid #7b3fbf"></span>
         <div class="titre" style="font-weight:800;font-size:18px">${esc(x.nom)}</div></div>
-        <div class="petit">Piste officielle · ${km(x.distance)} km${isFinite(x.loin) ? ' · à ' + km(x.loin) + ' km de toi' : ''}</div>
+        <div class="petit">Piste officielle · ${km(x.distance)} km${isFinite(x.loin) ? ' · à ' + km(x.loin) + ' km de toi' : ''}</div>${ligneAvis(x.id)}
         <div class="rang r2">
           <button class="btn foret" data-osuivre="${esc(x.id)}" style="height:44px;font-size:15px">Suivre</button>
           ${a ? '<button class="btn contour" disabled style="height:44px;font-size:15px">Dans mes parcours ✓</button>' : `<button class="btn laiton" data-oajout="${esc(x.id)}" style="height:44px;font-size:15px">Ajouter à mes parcours</button>`}</div>
+        <button class="btn contour" data-avis="${esc(x.id)}" data-avisnom="${esc(x.nom)}" style="height:40px;font-size:14px">💬 Donner un avis sur l'état du chemin</button>
       </div>`; }).join('')}
       ${PO.liste || PO.erreur ? '<button class="btn contour" id="o-maj">Actualiser autour de moi</button>' : ''}
       <p class="petit" style="margin:0">Seules les pistes inscrites dans OpenStreetMap apparaissent ici. Pistes : © OpenStreetMap.</p>
     </div>`;
   lierOnglets(el);
+  lierAvis(el, rendrePistes);
   const t = idd => liste.find(x => x.id === idd);
   const om = $('#o-maj'); if (om) om.onclick = () => { PO.liste = null; chargerPistes(true); rendrePistes(); };
   $$('[data-oajout]', el).forEach(b => b.onclick = () => {
@@ -1360,6 +1604,8 @@ if (!natif) {
 /* ---------- Démarrage ---------- */
 charger();
 aller('ecurie');
+setTimeout(() => verifierRappels(), 2500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) verifierRappels(); });
 /* Vidéo du cheval à l'accueil : immobile si le téléphone demande moins d'animations. */
 { const v = $('#video-cheval'), mq = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)');
   const regler = () => { if (!v) return; if (mq && mq.matches) v.pause(); else { const p = v.play(); if (p && p.catch) p.catch(() => {}); } };

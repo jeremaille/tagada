@@ -128,3 +128,6 @@ nav#barre svg{width:20px;height:20px}
 .logo-tagada span:nth-child(3n+2){animation-delay:.15s}.logo-tagada span:nth-child(3n){animation-delay:.3s}
 @keyframes galopLogo{0%,100%{transform:translateY(0)}30%{transform:translateY(-9px)}60%{transform:translateY(2px)}}
 @keyframes tangueLogo{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
+
+/* Évite le léger tremblement de la vidéo pendant le zoom lent */
+.photo-entete video{will-change:transform;backface-visibility:hidden;-webkit-backface-visibility:hidden}

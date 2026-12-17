@@ -350,12 +350,13 @@ function panneauBalade() {
       <button class="btn foret" id="partir">Partir avec ${esc(nomCheval())}</button>
       <div class="alerte"><strong>À cheval en forêt wallonne :</strong> routes et chemins (plus d'1 m de large) autorisés ; sentiers étroits interdits, sauf balisage spécial. En période de chasse, respectez les panneaux rouges.</div>
       <p class="petit" style="margin:0">Garde le téléphone dans une poche fermée ou une sacoche bien fixée : l'application reconnaît les allures grâce aux secousses. L'écran reste allumé pendant la balade (tu peux baisser la luminosité).</p>
-      ${dern.length ? `<h2 style="margin:6px 0 0">Dernières balades</h2><div class="liste">${dern.map(s => `<div><span>${dateFr(s.debut)}<br><span class="petit">${km(s.distance)} km · ${duree(s.duree)} · ${nb(s.kcal)} kcal</span></span><button class="btn contour" data-garder="${s.id}" style="width:auto;height:40px;font-size:13px;padding:0 10px">Enregistrer le parcours</button></div>`).join('')}</div>` : ''}
+      ${dern.length ? `<h2 style="margin:6px 0 0">Dernières balades</h2><div class="liste">${dern.map(s => `<div><span>${dateFr(s.debut)}<br><span class="petit">${km(s.distance)} km · ${duree(s.duree)} · ${nb(s.kcal)} kcal</span></span><span style="display:flex;gap:6px;align-items:center"><button class="btn contour" data-garder="${s.id}" style="width:auto;height:40px;font-size:13px;padding:0 10px">Enregistrer le parcours</button><button class="btn contour" data-supbalade="${s.id}" aria-label="Supprimer cette balade" style="width:40px;height:40px;font-size:16px;padding:0">🗑</button></span></div>`).join('')}</div>` : ''}
     </div>`;
     $('#partir').onclick = demarrerBalade;
     afficherMeteo();
     const gs = $('#g-stop'); if (gs) gs.onclick = arreterGuide;
     const gc = $('#g-choisir'); if (gc) gc.onclick = () => { if (!D.itineraires.length) { toast('Aucun parcours enregistré pour l\'instant.'); return; } aller('parcours'); };
+    $$('[data-supbalade]', p).forEach(b => b.onclick = () => confirmer('Supprimer cette balade de l\'historique ?', () => { D.sorties = D.sorties.filter(x => x.id !== b.dataset.supbalade); sauver(); panneauBalade(); toast('Balade supprimée'); }, 'Supprimer'));
     $$('[data-garder]', p).forEach(b => b.onclick = () => { const x = D.sorties.find(y => y.id === b.dataset.garder); if (x) enregistrerParcours(x.trace, 'Balade du ' + dateFr(x.debut)); });
     return;
   }
@@ -558,7 +559,7 @@ function enregistrerParcours(trace, nomDefaut) {
       const tr = simplifier(trace);
       const it = { id: id(), nom: $('#p-nom', b).value.trim() || nomDefaut, note: $('#p-note', b).value.trim(), date: aujourdHui(), distance: Math.round(longueur(tr)), trace: tr };
       D.itineraires.push(it); sauver(); fermer();
-      if (pub) publierParcours(it); else toast('Parcours enregistré dans l\'onglet Parcours');
+      if (pub) confirmerPartage(it); else toast('Parcours enregistré dans l\'onglet Parcours');
     };
   });
 }
@@ -636,12 +637,18 @@ function rendreParcours() {
     fenetre(`<h2>${esc(it.nom)}</h2>
       <label class="champ">Nom<input id="p-nom" value="${esc(it.nom)}"></label>
       <label class="champ">Remarque<input id="p-note" value="${esc(it.note || '')}"></label>
-      ${it.source ? '' : it.publie ? '<button class="btn contour" id="p-depub">Ne plus partager avec les cavaliers</button>' : '<button class="btn foret" id="p-pub">Partager avec tous les cavaliers</button>'}
+      ${it.source ? '' : it.publie ? (estAdmin() ? '<button class="btn contour" id="p-depub">Retirer du partage (administrateur)</button>' : '<p class="petit" style="margin:0">✓ Partagé avec tous les cavaliers. Seul l\'administrateur de Tagada peut le retirer.</p>') : '<button class="btn foret" id="p-pub">Partager avec tous les cavaliers</button>'}
       <div class="rang r2"><button class="btn rouge" id="p-sup">Supprimer</button><button class="btn laiton" id="p-ok">Enregistrer</button></div>`, f => {
-      const bp = $('#p-pub', f); if (bp) bp.onclick = () => { fermer(); if (!forumD().pseudo) { demanderPseudo(() => publierParcours(it)); } else publierParcours(it); };
+      const bp = $('#p-pub', f); if (bp) bp.onclick = () => { fermer(); if (!forumD().pseudo) { demanderPseudo(() => confirmerPartage(it)); } else confirmerPartage(it); };
       const bd = $('#p-depub', f); if (bd) bd.onclick = () => { fermer(); retirerParcours(it.publie, () => { delete it.publie; sauver(); rendreParcours(); }); };
       $('#p-ok', f).onclick = () => { it.nom = $('#p-nom', f).value.trim() || it.nom; it.note = $('#p-note', f).value.trim(); sauver(); fermer(); rendreParcours(); };
-      $('#p-sup', f).onclick = () => { fermer(); confirmer('Supprimer ce parcours ?', () => { D.itineraires = D.itineraires.filter(x => x.id !== it.id); if (P.guide && P.guide.id === it.id) arreterGuide(); sauver(); rendreParcours(); }, 'Supprimer'); };
+      $('#p-sup', f).onclick = () => { fermer(); confirmer(it.publie ? (estAdmin() ? 'Supprimer ce parcours ? Il sera aussi retiré des itinéraires des membres.' : 'Supprimer ce parcours de ton téléphone ? Il reste partagé avec les membres.') : 'Supprimer ce parcours ?', () => {
+        const pub = estAdmin() ? it.publie : null;
+        D.itineraires = D.itineraires.filter(x => x.id !== it.id); if (P.guide && P.guide.id === it.id) arreterGuide(); sauver(); rendreParcours();
+        if (pub) forumDemarrer().then(() => { const fb = window.TagadaFirebase; return fb.deleteDoc(fb.doc(F.db, 'parcours', pub)); })
+          .then(() => { if (PC.liste) PC.liste = PC.liste.filter(x => x.id !== pub); majCoucheMembres(); toast('Parcours supprimé, aussi chez les membres.'); })
+          .catch(() => toast('Supprimé de ton téléphone. Le retrait chez les membres a échoué : vérifie ta connexion.'));
+      }, 'Supprimer'); };
     });
   });
 }
@@ -941,8 +948,10 @@ function vueFiche() {
     <button class="btn contour" id="c-codepoche" style="font-size:15px">Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
     ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}
     <div class="rang r2"><button class="btn contour" id="c-export" style="font-size:15px">Sauvegarder mes données</button><button class="btn contour" id="c-import" style="font-size:15px">Restaurer</button></div>
+    <button class="btn contour" id="c-ident" style="font-size:15px">Mon identifiant Tagada${estAdmin() ? ' (administrateur ✓)' : ''}</button>
     <p class="petit" style="margin:0">Tagada · © Ducoeur J.</p>
   </div>`;
+  const ci = $('#c-ident'); if (ci) ci.onclick = montrerIdentifiant;
   $$('#c-contenu [data-cle]').forEach(i => i.onchange = () => { let v = i.value; if (i.dataset.cle === 'poids' && i.dataset.obj === 'cavalier') v = parseFloat(v.replace(',', '.')) || 75; D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré'); });
   $('#c-photo').onclick = () => $('#fichier-photo').click();
   const sc = $('#c-supcheval'); if (sc) sc.onclick = supprimerCheval;
@@ -1325,7 +1334,7 @@ function rendreCommunaute() {
   $$('[data-cplus]', el).forEach(b => b.onclick = () => {
     const x = t(b.dataset.cplus), moi = x.uid === F.uid;
     fenetre(`<h2>${esc(x.nom)}</h2><p class="petit" style="margin:0 0 10px">Partagé par ${esc(x.auteur)}</p>
-      ${moi ? '<button class="btn rouge" id="c-ret">Retirer mon parcours du partage</button>' : '<button class="btn contour" id="c-sig">Signaler ce parcours</button>'}
+      ${estAdmin() ? '<button class="btn rouge" id="c-ret">Supprimer pour tout le monde (administrateur)</button>' : ''}${moi ? '' : '<button class="btn contour" id="c-sig" style="margin-top:10px">Signaler ce parcours</button>'}
       <button class="btn contour" id="c-fer" style="margin-top:10px">Fermer</button>`, f => {
       $('#c-fer', f).onclick = fermer;
       const r = $('#c-ret', f); if (r) r.onclick = () => { fermer(); retirerParcours(x.id, () => { const m = D.itineraires.find(i => i.publie === x.id); if (m) { delete m.publie; sauver(); } rendreCommunaute(); }); };
@@ -1349,6 +1358,31 @@ function majCoucheMembres() {
       .bindPopup(`<strong>${esc(x.nom)}</strong><br>Itinéraire de ${esc(x.uid === F.uid ? 'toi' : (x.auteur || 'un membre'))} · ${km(x.distance)} km<br><span style="font-size:12px">Pour le suivre : onglet Parcours › Itinéraires des membres</span>`)
       .addTo(B.membres);
   });
+}
+
+/* ---------- ADMINISTRATEUR : seul lui peut retirer un parcours partagé ----------
+   Mets ici ton identifiant Tagada (Carnet › Mon identifiant Tagada). */
+const ADMIN_UIDS = [];
+const estAdmin = () => !!F.uid && ADMIN_UIDS.includes(F.uid);
+function confirmerPartage(it) {
+  fenetre(`<h2>Partager ce parcours ?</h2>
+    <p style="margin:0 0 8px"><b>${esc(it.nom)}</b> · ${km(it.distance)} km</p>
+    <p style="margin:0 0 8px">Il sera visible et utilisable par <b>tous les cavaliers de Tagada</b>.</p>
+    <p class="petit" style="margin:0 0 12px">⚠️ Une fois partagé, il reste disponible pour tout le monde : seul l'administrateur de Tagada peut le retirer. Partage seulement un parcours que tu as réussi et qui est bon.</p>
+    <div class="rang r2"><button class="btn contour" id="cp-non">Garder pour moi</button><button class="btn foret" id="cp-oui">Oui, partager</button></div>`, b => {
+    $('#cp-non', b).onclick = () => { fermer(); toast('Parcours gardé pour toi, dans l\'onglet Parcours.'); if (ecranActif === 'parcours') rendreParcours(); };
+    $('#cp-oui', b).onclick = () => { fermer(); publierParcours(it); };
+  });
+}
+function montrerIdentifiant() {
+  forumDemarrer().then(() => {
+    fenetre(`<h2>Mon identifiant Tagada</h2><p style="margin:0 0 8px">Cet identifiant sert à reconnaître l'administrateur. Il est propre à ce téléphone et à ce navigateur.</p>
+      <p style="font-family:monospace;font-size:16px;word-break:break-all;background:#f6efe6;padding:10px;border-radius:10px;user-select:all">${esc(F.uid)}</p>
+      <div class="rang r2"><button class="btn contour" id="id-copie">Copier</button><button class="btn laiton" id="id-ok">Fermer</button></div>`, b => {
+      $('#id-ok', b).onclick = fermer;
+      $('#id-copie', b).onclick = () => { try { navigator.clipboard.writeText(F.uid).then(() => toast('Identifiant copié')); } catch (e) { toast('Sélectionne le texte pour le copier.'); } };
+    });
+  }).catch(() => toast('Connexion impossible pour l\'instant.'));
 }
 
 /* ---------- POINTS UTILES (repères partagés sur la carte) ---------- */

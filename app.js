@@ -352,7 +352,7 @@ function panneauBalade() {
       <button class="btn foret" id="partir">Partir avec ${esc(nomCheval())}</button>
       <div class="alerte"><strong>À cheval en forêt wallonne :</strong> routes et chemins (plus d'1 m de large) autorisés ; sentiers étroits interdits, sauf balisage spécial. En période de chasse, respectez les panneaux rouges.</div>
       <p class="petit" style="margin:0">Garde le téléphone dans une poche fermée ou une sacoche bien fixée : l'application reconnaît les allures grâce aux secousses. L'écran reste allumé pendant la balade (tu peux baisser la luminosité).</p>
-      ${dern.length ? `<h2 style="margin:6px 0 0">Dernières balades</h2><div class="liste">${dern.map(s => `<div style="flex-wrap:wrap"><span>${dateFr(s.debut)}<br><span class="petit">${km(s.distance)} km · ${duree(s.duree)} · ${nb(s.kcal)} kcal</span></span><span style="display:flex;gap:6px;align-items:center;margin-left:auto"><button class="btn contour" data-garder="${s.id}" style="width:auto;height:40px;font-size:13px;padding:0 10px">Enregistrer le parcours</button><button class="btn contour" data-supbalade="${s.id}" aria-label="Supprimer cette balade" style="width:40px;height:40px;font-size:16px;padding:0">🗑</button></span></div>`).join('')}</div>` : ''}
+      ${dern.length ? `<h2 style="margin:6px 0 0">Dernières balades</h2><div class="liste">${dern.map(s => `<div style="flex-wrap:wrap"><span>${dateFr(s.debut)}<br><span class="petit">${km(s.distance)} km · ${duree(s.duree)} · ${nb(s.kcal)} kcal${s.vmax ? ' · max ' + nb(s.vmax, 1) + ' km/h' : ''}</span></span><span style="display:flex;gap:6px;align-items:center;margin-left:auto"><button class="btn contour" data-garder="${s.id}" style="width:auto;height:40px;font-size:13px;padding:0 10px">Enregistrer le parcours</button><button class="btn contour" data-supbalade="${s.id}" aria-label="Supprimer cette balade" style="width:40px;height:40px;font-size:16px;padding:0">🗑</button></span></div>`).join('')}</div>` : ''}
     </div>`;
     $('#partir').onclick = demarrerBalade;
     afficherMeteo();
@@ -468,6 +468,13 @@ function tickBalade() {
   s.kcal += kcalNettes(g, dt);
   const der = s.ruban[s.ruban.length - 1]; if (der && der.g === g) der.s += dt; else s.ruban.push({ g, s: dt });
   if (kmh != null) B.vitesseAff = kmh;
+  /* Vitesse maximale : seulement avec un GPS précis, et jamais un saut impossible (> 70 km/h). */
+  if (kmh != null && kmh < 70 && B.precision != null && B.precision <= 15 && g !== 'arret') {
+    if (kmh > (s.vmax || 0)) s.vmax = kmh;
+    const lim = { pas: 9, trot: 22, galop: 70 }[g];   /* évite qu'un début de trot soit compté comme « pas » */
+    s.vmaxA = s.vmaxA || {};
+    if (kmh <= lim && kmh > (s.vmaxA[g] || 0)) s.vmaxA[g] = kmh;
+  }
   majBalade();
 }
 function rubanHTML(ruban, total) { return ruban.map(r => `<div style="width:${(r.s / (total || 1) * 100).toFixed(2)}%;background:${COUL[r.g]}"></div>`).join(''); }
@@ -488,15 +495,16 @@ function arreterCapteursBalade() {
 function finirBalade() {
   arreterCapteursBalade();
   const s = B.s; B.etat = 'pret';
-  if (s.duree >= 60) { s.foulees = Math.round(s.foulees); s.kcal = Math.round(s.kcal); s.distance = Math.round(s.distance); D.sorties.push(s); sauver(); bilanBalade(s); }
+  if (s.duree >= 60) { s.foulees = Math.round(s.foulees); s.kcal = Math.round(s.kcal); s.distance = Math.round(s.distance); D.sorties.push(s); s.nouveauxRecords = majRecords(s); sauver(); bilanBalade(s); }
   else toast('Balade trop courte (moins d\'une minute) : non enregistrée.');
   B.s = null; panneauBalade();
 }
 function bilanBalade(s) {
   const lignes = ['pas', 'trot', 'galop', 'arret'].map(g => `<div><span>${NOM_ALLURE[g]}</span><span>${duree(s.allures[g])}${g !== 'arret' ? ' · ' + nb(kcalNettes(g, s.allures[g])) + ' kcal' : ''}</span></div>`).join('');
   fenetre(`<div class="petit">${esc(nomCheval())} · ${dateFr(s.debut)}</div><h1>Balade terminée</h1>
-    <div style="font-size:16px"><b>${km(s.distance)}</b> km · <b>${duree(s.duree)}</b> · <b>${nb(s.distance / 1000 / (s.duree / 3600 || 1), 1)}</b> km/h moy.</div>
+    <div style="font-size:16px"><b>${km(s.distance)}</b> km · <b>${duree(s.duree)}</b> · <b>${nb(s.distance / 1000 / (s.duree / 3600 || 1), 1)}</b> km/h moy.${s.vmax ? ' · <b>' + nb(s.vmax, 1) + '</b> km/h max' : ''}</div>
     <div class="deux"><div><div class="petit">Foulées de ${esc(nomCheval())}</div><div class="gros">${nb(s.foulees)}</div></div><div><div class="petit">Tes calories</div><div class="gros">${nb(s.kcal)} kcal</div></div></div>
+    ${s.nouveauxRecords && s.nouveauxRecords.length ? `<div class="alerte" style="font-size:15px">🏆 <b>Nouveau record</b> pour ${esc(nomCheval())} : ${s.nouveauxRecords.map(x => esc(x)).join(', ')} !</div>` : ''}
     <div class="ruban">${rubanHTML(s.ruban, s.duree)}</div>
     <div class="liste">${lignes}</div>
     <p class="petit" style="margin:0">Les calories et les foulées sont des estimations.</p>
@@ -944,6 +952,7 @@ function vueFiche() {
       ${champ('Taille au garrot (cm)', 'taille', c, { mode: 'numeric', ph: 'ex. 165' })}${champ('Poids (kg)', 'poids', c, { mode: 'numeric', ph: 'ex. 520' })}
       ${champ('Robe', 'robe', c, { ph: 'ex. bai' })}${champ('N° de puce', 'puce', c, { mode: 'numeric', ph: '15 chiffres' })}
     </div>
+    ${recordsHTML()}
     <h2 style="margin:4px 0 0">Propriétaire</h2>
     <div class="rang r2">${champ('Nom et prénom', 'proprio', c)}${champ('Téléphone', 'proprioTel', c, { type: 'tel' })}</div>
     <h2 style="margin:4px 0 0">Vaccins et vermifuge</h2>
@@ -1394,6 +1403,23 @@ function montrerIdentifiant() {
       $('#id-copie', b).onclick = () => { try { navigator.clipboard.writeText(F.uid).then(() => toast('Identifiant copié')); } catch (e) { toast('Sélectionne le texte pour le copier.'); } };
     });
   }).catch(() => toast('Connexion impossible pour l\'instant.'));
+}
+
+/* ---------- RECORDS DU CHEVAL (gardés en permanence dans sa fiche) ---------- */
+const NOMS_RECORD = { max: 'Vitesse maximale', galop: 'Au galop', trot: 'Au trot', pas: 'Au pas' };
+function majRecords(s) {
+  const r = D.cheval.records = D.cheval.records || {}, nouveaux = [], date = s.debut.slice(0, 10);
+  const essai = (cle, v) => { if (!v) return; if (!r[cle] || v > r[cle].v + 0.05) { const ancien = r[cle]; r[cle] = { v: Math.round(v * 10) / 10, date }; if (ancien) nouveaux.push(NOMS_RECORD[cle].toLowerCase() + ' ' + nb(r[cle].v, 1) + ' km/h'); } };
+  essai('max', s.vmax);
+  ['galop', 'trot', 'pas'].forEach(g => essai(g, s.vmaxA && s.vmaxA[g]));
+  return nouveaux;
+}
+function recordsHTML() {
+  const r = D.cheval.records || {};
+  const ligne = cle => `<div><span>${cle === 'max' ? '<b>' + NOMS_RECORD[cle] + '</b>' : NOMS_RECORD[cle]}</span><span style="text-align:right">${r[cle] ? '<b>' + nb(r[cle].v, 1) + ' km/h</b><br><span class="petit">' + dateFr(r[cle].date) + '</span>' : '<span class="petit">pas encore</span>'}</span></div>`;
+  return `<h2 style="margin:4px 0 0">🏆 Records de ${esc(nomCheval())}</h2>
+    <div class="liste">${['max', 'galop', 'trot', 'pas'].map(ligne).join('')}</div>
+    <p class="petit" style="margin:0">Mis à jour automatiquement à la fin de chaque balade (GPS précis uniquement).</p>`;
 }
 
 /* ---------- POINTS UTILES (repères partagés sur la carte) ---------- */

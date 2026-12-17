@@ -1,0 +1,1369 @@
+/* Tagada – application équestre (balade, parcours GPS, carnet du cheval)
+   © Ducoeur J. Toutes les données restent sur le téléphone. */
+'use strict';
+(function () {
+
+/* ---------- Outils ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const natif = window.Android || null;
+/* Garder l'écran allumé : l'application Android le fait elle-même, le site utilise le « Wake Lock » du navigateur. */
+const Ecran = { verrou: null, voulu: false,
+  garder(oui) {
+    this.voulu = oui;
+    if (natif?.keepScreenOn) { natif.keepScreenOn(oui); return; }
+    if (oui && navigator.wakeLock && !this.verrou) navigator.wakeLock.request('screen').then(v => { this.verrou = v; v.addEventListener('release', () => { this.verrou = null; }); }).catch(() => {});
+    if (!oui && this.verrou) { this.verrou.release().catch(() => {}); this.verrou = null; }
+  } };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Ecran.voulu) Ecran.garder(true); });
+const CLE = 'criniere.v1';
+const COUL = { pas: '#b9d1a8', trot: '#2f5d3a', galop: '#c9932e', arret: '#d8cfc4' };
+const NOM_ALLURE = { pas: 'Pas', trot: 'Trot', galop: 'Galop', arret: 'Arrêt' };
+const MET = { pas: 3.8, trot: 5.8, galop: 7.3, arret: 1.5 };      // intensité pour le cavalier
+const EFFORT = { pas: 1, trot: 2.5, galop: 4, arret: 0 };        // points de charge par minute pour le cheval
+
+function aujourdHui() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function dateLocale(iso) { if (!iso) return ''; const [a, m, j] = iso.slice(0, 10).split('-').map(Number); return new Date(a, m - 1, j); }
+function dateFr(iso) { if (!iso) return '—'; const d = dateLocale(iso); return d.toLocaleDateString('fr-BE', { day: 'numeric', month: 'short', year: 'numeric' }); }
+function joursAvant(iso) { const d = dateLocale(iso); const t = dateLocale(aujourdHui()); return Math.round((d - t) / 86400000); }
+function duree(s) { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? h + ' h ' + String(m).padStart(2, '0') : m + ' min ' + String(x).padStart(2, '0'); }
+function chrono(s) { s = Math.floor(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); }
+function km(m) { return (m / 1000).toLocaleString('fr-BE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+function nb(v, d = 0) { return Number(v || 0).toLocaleString('fr-BE', { maximumFractionDigits: d }); }
+function id() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function distanceGPS(a, b) { const R = 6371000, r = Math.PI / 180; const dLat = (b[0] - a[0]) * r, dLon = (b[1] - a[1]) * r; const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLon / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); }
+
+/* ---------- Données ---------- */
+const VIDE = {
+  version: 1,
+  cavalier: { poids: 75, urgence: '', urgenceNom: '' },
+  cheval: { nom: '', race: '', sexe: '', naissance: '', taille: '', poids: '', robe: '', puce: '', proprio: '', proprioTel: '', photo: '', vaccin: '', vaccinProchain: '', vermifuge: '', vermifugeProchain: '', veto: '', marechal: '' },
+  reprise: { actif: false, debut: '', semaines: 6, consigne: '' },
+  soins: [], sorties: [], parcours: [], concours: [], itineraires: [], autres: [],
+  reglages: { foulee: 3.5, arene: { l: 60, h: 40 } }
+};
+let D;
+function charger() {
+  try { D = JSON.parse(localStorage.getItem(CLE)) || null; } catch (e) { D = null; }
+  D = Object.assign(JSON.parse(JSON.stringify(VIDE)), D || {});
+  for (const k of ['cavalier', 'cheval', 'reprise', 'reglages']) D[k] = Object.assign({}, VIDE[k], D[k] || {});
+  if (!Array.isArray(D.autres)) D.autres = [];
+}
+function sauver() { try { localStorage.setItem(CLE, JSON.stringify(D)); } catch (e) { toast('Mémoire pleine : la sauvegarde a échoué.'); } }
+const nomCheval = () => D.cheval.nom || 'ton cheval';
+
+
+/* ---------- Plusieurs chevaux ----------
+   Le cheval choisi occupe la place habituelle (D.cheval, D.soins…). Les autres chevaux
+   sont rangés à part dans D.autres, chacun avec sa fiche, ses soins et ses séances. */
+const CHAMPS_CHEVAL = ['cheval', 'reprise', 'soins', 'sorties', 'concours', 'parcours'];
+function paquetActif() { const o = {}; CHAMPS_CHEVAL.forEach(k => o[k] = D[k]); return o; }
+function poserPaquet(o) {
+  const v = JSON.parse(JSON.stringify(VIDE));
+  D.cheval = Object.assign({}, v.cheval, o.cheval || {}); D.reprise = Object.assign({}, v.reprise, o.reprise || {});
+  D.soins = o.soins || []; D.sorties = o.sorties || []; D.concours = o.concours || []; D.parcours = o.parcours || [];
+}
+function changerCheval(i) {
+  const choisi = D.autres[i]; if (!choisi) return;
+  D.autres[i] = paquetActif(); poserPaquet(choisi); sauver();
+  toast('Cheval choisi : ' + nomCheval());
+}
+function ajouterCheval() {
+  if (!D.cheval.nom) { toast('Donne d\'abord un nom à ton cheval actuel dans sa fiche.'); aller('carnet', 'fiche'); return; }
+  D.autres.push(paquetActif()); poserPaquet({}); sauver();
+  toast('Nouveau cheval : remplis sa fiche'); aller('carnet', 'fiche');
+}
+function supprimerCheval() {
+  if (!D.autres.length) return;
+  confirmer('Supprimer ' + nomCheval() + ' avec sa fiche, ses soins et ses séances ?', () => { poserPaquet(D.autres.shift()); sauver(); toast('Cheval supprimé'); aller('ecurie'); }, 'Supprimer');
+}
+function choixChevaux() {
+  if (!D.autres.length) return `<div class="section"><button class="btn contour" id="ch-ajout" style="height:44px;font-size:15px">+ Ajouter un autre cheval</button></div>`;
+  return `<div class="section"><h2>Mes chevaux</h2><div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">
+    <span class="puce" style="background:var(--cuir);color:#fff;padding:8px 12px;font-size:14px;white-space:nowrap">${esc(D.cheval.nom || 'Sans nom')}</span>
+    ${D.autres.map((o, i) => `<button class="puce" data-cheval="${i}" style="border:0;padding:8px 12px;font-size:14px;white-space:nowrap">${esc((o.cheval && o.cheval.nom) || 'Sans nom')}</button>`).join('')}
+    <button class="puce" id="ch-ajout" style="border:1px dashed var(--laiton);background:#fff;padding:8px 12px;font-size:14px;white-space:nowrap">+ Ajouter</button></div></div>`;
+}
+function lierChevaux(el) {
+  $$('[data-cheval]', el).forEach(b => b.onclick = () => { changerCheval(+b.dataset.cheval); rendreEcurie(); });
+  const a = $('#ch-ajout', el); if (a) a.onclick = ajouterCheval;
+}
+
+/* ---------- Interface commune ---------- */
+let tToast;
+function toast(t) { const el = $('#toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(tToast); tToast = setTimeout(() => el.style.display = 'none', 3200); }
+function fenetre(html, lier) { $('#fenetre-boite').innerHTML = html; $('#fenetre').classList.add('ouvert'); if (lier) lier($('#fenetre-boite')); }
+function fermer() { $('#fenetre').classList.remove('ouvert'); }
+$('#fenetre').addEventListener('click', e => { if (e.target.id === 'fenetre') fermer(); });
+function confirmer(texte, oui, libelle = 'Oui') {
+  fenetre(`<h2>${esc(texte)}</h2><div class="rang r2"><button class="btn contour" id="f-non">Annuler</button><button class="btn cuir" id="f-oui">${esc(libelle)}</button></div>`, b => {
+    $('#f-non', b).onclick = fermer; $('#f-oui', b).onclick = () => { fermer(); oui(); };
+  });
+}
+
+let ecranActif = 'ecurie';
+function aller(nom, sous) {
+  if (nom === ecranActif && nom === 'forum' && F.ecoute) return;
+  ecranActif = nom;
+  $$('.ecran').forEach(e => e.classList.toggle('actif', e.id === 'ecran-' + nom));
+  $$('#barre button').forEach(b => b.classList.toggle('actif', b.dataset.ecran === nom));
+  if (nom === 'ecurie') rendreEcurie();
+  if (nom === 'balade') rendreBalade();
+  if (nom === 'parcours') rendreParcours();
+  if (nom === 'carnet') { if (sous) C.vue = sous; rendreCarnet(); }
+  if (nom === 'forum') rendreForum(); else forumArreter();
+  $('#ecran-' + nom).scrollTop = 0;
+}
+window.addEventListener('online', () => { if (ecranActif === 'forum' && !F.ecoute) rendreForum(); });
+$$('#barre button').forEach(b => b.onclick = () => aller(b.dataset.ecran));
+
+/* ---------- Capteurs de mouvement ---------- */
+const M = { buf: [], ecoute: false, pic: null, surPic: null };
+function autoriserMouvement() {
+  /* Sur iPhone, Safari demande l'autorisation des capteurs de mouvement après un appui. */
+  if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') return DeviceMotionEvent.requestPermission().catch(() => 'denied');
+  return Promise.resolve('granted');
+}
+function demarrerMouvement() {
+  if (M.ecoute) return; M.ecoute = true;
+  window.addEventListener('devicemotion', surMouvement);
+}
+function arreterMouvement() { M.ecoute = false; window.removeEventListener('devicemotion', surMouvement); M.buf = []; }
+function surMouvement(e) {
+  const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
+  const m = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z), t = performance.now();
+  M.buf.push({ t, m }); while (M.buf.length && t - M.buf[0].t > 4000) M.buf.shift();
+  if (M.surPic) M.surPic(m, t);
+}
+/* Analyse des 3 dernières secondes : agitation (écart type) et rythme dominant (autocorrélation). */
+function analyseMouvement() {
+  const now = performance.now(), s = M.buf.filter(p => now - p.t < 3000);
+  if (s.length < 40) return { ok: false };
+  const n = s.length, fs = n / ((s[n - 1].t - s[0].t) / 1000 || 1);
+  const moy = s.reduce((a, p) => a + p.m, 0) / n; const x = s.map(p => p.m - moy);
+  const v = x.reduce((a, b) => a + b * b, 0) / n, std = Math.sqrt(v);
+  let best = 0, bestLag = 0;
+  const lagMin = Math.max(2, Math.floor(fs / 4)), lagMax = Math.min(n - 5, Math.ceil(fs / 0.8));
+  for (let L = lagMin; L <= lagMax; L++) { let c = 0; for (let i = 0; i + L < n; i++) c += x[i] * x[i + L]; c /= (n - L) * (v || 1); if (c > best) { best = c; bestLag = L; } }
+  return { ok: true, std, freq: bestLag ? fs / bestLag : 0, conf: best };
+}
+
+/* ---------- ÉCURIE ---------- */
+function chargeSemaine() {
+  const lim = Date.now() - 7 * 86400000; let pts = 0;
+  for (const s of D.sorties) {
+    if (new Date(s.debut).getTime() < lim) continue;
+    if (s.type === 'balade') for (const g in EFFORT) pts += (s.allures?.[g] || 0) / 60 * EFFORT[g];
+    else pts += (s.duree || 0) / 60 * 3 + (s.sauts || 0) * 1.5;
+  }
+  return Math.min(100, Math.round(pts / 6));
+}
+function rappels() {
+  const r = [];
+  if (D.cheval.vaccinProchain) r.push({ date: D.cheval.vaccinProchain, titre: 'Rappel de vaccin' });
+  if (D.cheval.vermifugeProchain) r.push({ date: D.cheval.vermifugeProchain, titre: 'Vermifuge' });
+  for (const s of D.soins) if (s.date >= aujourdHui()) r.push({ date: s.date, titre: s.type + (s.note ? ' : ' + s.note : '') });
+  return r.sort((a, b) => a.date < b.date ? -1 : 1);
+}
+function quand(iso) { const j = joursAvant(iso); if (j < 0) return 'en retard'; if (j === 0) return "aujourd'hui"; if (j === 1) return 'demain'; if (j <= 14) return 'dans ' + j + ' jours'; return dateFr(iso); }
+function rendreEcurie() {
+  $('#aujourdhui').textContent = new Date().toLocaleDateString('fr-BE', { weekday: 'short', day: 'numeric', month: 'long' });
+  const c = D.cheval, ch = chargeSemaine();
+  const conseil = ch < 35 ? `Semaine légère : ${esc(nomCheval())} est prêt(e) à travailler.` : ch < 75 ? 'Travail modéré. Une balade au pas ou un jour de repos fera du bien.' : 'Semaine chargée : prévois un jour de repos.';
+  const a = Math.PI * (1 - ch / 100), ex = 66 + 56 * Math.cos(a), ey = 70 - 56 * Math.sin(a);
+  const age = c.naissance ? Math.floor((dateLocale(aujourdHui()) - dateLocale(c.naissance)) / 31557600000) : null;
+  const infos = [c.sexe, age != null ? age + ' ans' : '', c.taille ? (c.taille / 100).toLocaleString('fr-BE') + ' m' : ''].filter(Boolean).join(' · ');
+  const r = rappels().slice(0, 4);
+  $('#ecurie-contenu').innerHTML = `
+  <a class="plaque" href="#" id="vers-fiche">
+    <div class="avatar">${c.photo ? `<img src="${esc(c.photo)}" alt="">` : fer(64)}</div>
+    <div style="flex:1"><div class="titre" style="font-weight:800;font-size:22px">${esc(c.nom || 'Ton cheval')}</div>
+    <div style="font-size:13px;color:var(--doux)">${esc(infos || 'Touche ici pour remplir sa fiche')}</div></div>
+    <span class="puce">${ch < 75 ? 'En forme' : 'Fatigué'}</span>
+  </a>
+  ${choixChevaux()}
+  <div class="section" style="display:flex;gap:16px;align-items:center;padding-top:16px">
+    <svg width="132" height="78" viewBox="0 0 132 78" role="img" aria-label="Charge de travail de la semaine : ${ch} %">
+      <path d="M10 70 A56 56 0 0 1 122 70" stroke="#f1e9df" stroke-width="14" fill="none" stroke-linecap="round"/>
+      ${ch > 0 ? `<path d="M10 70 A56 56 0 0 1 ${ex.toFixed(1)} ${ey.toFixed(1)}" stroke="#c9932e" stroke-width="14" fill="none" stroke-linecap="round"/>` : ''}
+      <text x="66" y="66" text-anchor="middle" font-family="Archivo" font-weight="800" font-size="26" fill="#2b1d13">${ch} %</text>
+    </svg>
+    <div><div class="titre" style="font-weight:600;font-size:17px">Charge de la semaine</div><div style="font-size:14px;color:#4f3b2d">${conseil}</div></div>
+  </div>
+  <div class="section"><h2>Que fait-on aujourd'hui ?</h2>
+    <div class="rang r3 modes">
+      <a href="#" data-va="balade" class="tuile" style="background-image:url(img/tuile-balade.jpg)"><span>Balade</span></a>
+      <a href="#" data-va="parcours" class="tuile" style="background-image:url(img/tuile-parcours.jpg)"><span>Parcours</span></a>
+      <a href="#" data-va="carnet" data-sous="travail" class="tuile" style="background-image:url(img/tuile-soins.jpg)"><span>Soins</span></a>
+    </div></div>
+  <div class="section"><h2>À ne pas oublier</h2>
+    <div class="liste">${r.length ? r.map(x => `<div><span>${esc(x.titre)}</span><span style="font-size:13px;font-weight:600;color:${joursAvant(x.date) <= 7 ? '#a35d00' : 'var(--doux)'}">${quand(x.date)}</span></div>`).join('') : '<div><span class="petit">Aucun rendez-vous. Ajoute les soins dans le Carnet.</span></div>'}</div>
+  </div>`;
+  $('#vers-fiche').onclick = e => { e.preventDefault(); aller('carnet', 'fiche'); };
+  lierChevaux($('#ecurie-contenu'));
+  $$('[data-va]', $('#ecurie-contenu')).forEach(a => a.onclick = e => { e.preventDefault(); aller(a.dataset.va, a.dataset.sous); });
+}
+function fer(t) { return `<img src="img/fer.jpg" alt="" width="${t}" height="${t}" style="width:${t}px;height:${t}px;border-radius:50%;object-fit:cover;flex:none;box-shadow:0 2px 8px rgba(0,0,0,.35)">`; }
+
+/* ---------- Carte gardée en mémoire (pour les bois sans réseau) ----------
+   Chaque morceau de carte affiché est rangé dans le téléphone. Sans réseau, Tagada
+   réutilise ces morceaux. Aucun téléchargement en masse : seulement ce qui a été regardé. */
+const MEMOIRE_CARTE = 'tagada-cartes-v1', MAX_TUILES = 6000, RAFRAICHIR = 30 * 86400000;
+let memoireCarte = null, tuilesAjoutees = 0;
+function ouvrirMemoire() { if (!memoireCarte && window.caches) memoireCarte = caches.open(MEMOIRE_CARTE).catch(() => null); return memoireCarte || Promise.resolve(null); }
+function nettoyerMemoire(c) { c.keys().then(k => { const trop = k.length - MAX_TUILES; for (let i = 0; i < trop; i++) c.delete(k[i]); }).catch(() => {}); }
+L.TileLayer.Memoire = L.TileLayer.extend({
+  createTile(coords, fait) {
+    const img = document.createElement('img');
+    img.alt = ''; img.setAttribute('role', 'presentation');
+    const url = this.getTileUrl(coords), cle = url.replace(/\/\/[abc]\.tile\.opentopomap/, '//tile.opentopomap');
+    const montrer = blob => { const u = URL.createObjectURL(blob); img.onload = () => { URL.revokeObjectURL(u); fait(null, img); }; img.onerror = () => { URL.revokeObjectURL(u); fait(new Error('tuile'), img); }; img.src = u; };
+    const direct = () => { img.onload = () => fait(null, img); img.onerror = () => fait(new Error('tuile'), img); img.src = url; };
+    ouvrirMemoire().then(c => {
+      if (!c) { direct(); return; }
+      c.match(cle).then(r => {
+        const age = r ? Date.now() - Number(r.headers.get('x-tagada-date') || 0) : Infinity;
+        if (r && (age < RAFRAICHIR || !navigator.onLine)) { r.blob().then(montrer, direct); return; }
+        fetch(url, { mode: 'cors', credentials: 'omit' }).then(rep => {
+          if (!rep.ok) throw new Error('http');
+          return rep.blob().then(b => {
+            montrer(b);
+            c.put(cle, new Response(b, { headers: { 'Content-Type': b.type || 'image/png', 'x-tagada-date': String(Date.now()) } })).catch(() => {});
+            if (++tuilesAjoutees % 200 === 0) nettoyerMemoire(c);
+          });
+        }).catch(() => { if (r) r.blob().then(montrer, direct); else direct(); });
+      }).catch(direct);
+    }, direct);
+    return img;
+  }
+});
+const coucheCarte = (url, o) => new L.TileLayer.Memoire(url, o);
+
+/* ---------- BALADE ---------- */
+const B = { etat: 'pret', carte: null, trace: null, point: null, suivre: true, watch: null, tick: null, s: null, derniere: null, vitesse: null, precision: null, chute: null };
+function nouvelleSortie() { return { id: id(), type: 'balade', debut: new Date().toISOString(), duree: 0, distance: 0, allures: { pas: 0, trot: 0, galop: 0, arret: 0 }, foulees: 0, kcal: 0, trace: [], ruban: [], allure: 'arret', cadence: 0 }; }
+function initCarte() {
+  if (B.carte || !window.L) return;
+  B.carte = L.map('carte', { zoomControl: false, attributionControl: true }).setView([50.45, 4.6], 8);
+  const plan = coucheCarte('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(B.carte);
+  const relief = coucheCarte('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, subdomains: 'abc', attribution: '© OpenStreetMap, © OpenTopoMap' });
+  const equi = coucheCarte('https://tile.waymarkedtrails.org/riding/{z}/{x}/{y}.png', { maxZoom: 18, opacity: 0.9, attribution: 'Pistes cavalières : © waymarkedtrails.org' }).addTo(B.carte);
+  B.membres = L.layerGroup().addTo(B.carte);
+  L.control.layers({ 'Plan': plan, 'Relief et sentiers': relief }, { 'Pistes cavalières balisées (violet)': equi, 'Itinéraires des membres (orange)': B.membres }, { position: 'topright' }).addTo(B.carte);
+  setTimeout(() => { chargerCommunaute(); majCoucheMembres(); }, 1500);
+  L.control.zoom({ position: 'bottomright' }).addTo(B.carte);
+  B.trace = L.polyline([], { color: '#2b1d13', weight: 5 }).addTo(B.carte);
+  B.point = L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2b7bd6', fillOpacity: 1 });
+  B.carte.on('dragstart', () => B.suivre = false);
+  localiser(false);
+}
+const DIAG = { perm: '?', err: '-', debut: 0 };
+function localiser(appui) {
+  if (!navigator.geolocation) { toast('La localisation n\'est pas disponible sur ce téléphone.'); return; }
+  if (appui) toast('Recherche de ta position…');
+  /* Le téléphone donne d'abord une position approximative (Wi-Fi, antennes), puis la vraie position GPS.
+     On ne s'arrête donc pas à la première réponse : on garde à chaque fois la plus précise, jusqu'à ±25 m (ou 90 s). */
+  if (B.loc) B.loc.stop(true);
+  let recu = false, meilleure = Infinity, veille = null, arret = null;
+  DIAG.debut = Date.now(); DIAG.err = '-';
+  const stop = muet => {
+    clearTimeout(garde); clearTimeout(arret);
+    if (veille != null) { navigator.geolocation.clearWatch(veille); veille = null; }
+    if (B.loc === etat) B.loc = null;
+    if (muet || !appui) return;
+    if (!recu) toast('Position introuvable pour l\'instant. Va près d\'une fenêtre ou à l\'extérieur, puis touche ◎.');
+    if (recu && meilleure > 200) toast('Position seulement approximative (±' + Math.round(meilleure) + ' m). Va à l\'extérieur, ou active la « Position exacte » (bouton ◎ puis explications).');
+  };
+  const etat = { stop }; B.loc = etat;
+  /* Pas de réponse après 12 s : si l'autorisation n'est pas sûre, on explique quoi faire. */
+  /* Autorisation déjà donnée : le GPS cherche simplement encore (à l'intérieur, il peut lui falloir du temps). */
+  const garde = setTimeout(() => { if (recu || !appui) return; if (DIAG.perm === 'granted') toast('Le GPS cherche encore… approche-toi d\'une fenêtre ou va dehors.'); else aideLocalisation('silence'); }, 12000);
+  arret = setTimeout(stop, 90000);
+  const ok = p => {
+    if (B.loc !== etat) return;
+    if (B.watch != null) { stop(true); return; } /* une balade est en cours : c'est elle qui suit la position */
+    const acc = p.coords.accuracy || 9999;
+    const premier = !recu; recu = true; clearTimeout(garde);
+    if (acc >= meilleure) return; /* on ne remplace jamais une position par une moins précise */
+    meilleure = acc;
+    const ll = [p.coords.latitude, p.coords.longitude];
+    B.point.setLatLng(ll); if (!B.carte.hasLayer(B.point)) B.point.addTo(B.carte);
+    if (premier || B.suivre) { B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); B.suivre = true; }
+    if (acc <= 25) { if (appui) toast('Position trouvée ✓ (±' + Math.round(acc) + ' m)'); stop(); }
+    else if (premier && appui) toast('Position approximative (±' + Math.round(acc) + ' m)… recherche du GPS, reste un instant à l\'extérieur.');
+  };
+  const ko = err => {
+    DIAG.err = err.code + ' ' + (err.message || '');
+    if (B.loc !== etat) return;
+    if (err.code === 1) { stop(); aideLocalisation('refus'); return; }
+    /* Délai dépassé ou signal absent : on n'abandonne pas, l'écoute continue du GPS reste active jusqu'à 90 s. */
+  };
+  if (navigator.permissions?.query) navigator.permissions.query({ name: 'geolocation' }).then(st => { DIAG.perm = st.state; if (st.state === 'denied' && !recu && B.loc === etat) { stop(); if (appui) aideLocalisation('refus'); } }).catch(() => {});
+  /* Deux demandes en même temps : une position rapide (même approximative ou récente) pour afficher tout de suite un point,
+     puis le vrai GPS qui vient la préciser dès qu'il capte. */
+  navigator.geolocation.getCurrentPosition(ok, e => ko(e), { enableHighAccuracy: false, timeout: 30000, maximumAge: 300000 });
+  navigator.geolocation.getCurrentPosition(ok, e => ko(e), { enableHighAccuracy: true, timeout: 60000, maximumAge: 0 });
+  try { veille = navigator.geolocation.watchPosition(ok, e => ko(e), { enableHighAccuracy: true, maximumAge: 0 }); } catch (e) {}
+}
+function aideLocalisation(cas) {
+  if (document.querySelector('#al-ok')) return;
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const etapes = natif
+    ? '<li>Ouvre les <b>Paramètres</b> du téléphone → <b>Applications</b> → <b>Tagada</b>.</li><li><b>Autorisations</b> → <b>Position</b> → <b>Autoriser seulement si l\'appli est en cours d\'utilisation</b>, et active <b>Position exacte</b>.</li>'
+    : iphone
+      ? '<li>Ouvre <b>Réglages</b> → <b>Confidentialité et sécurité</b> → <b>Service de localisation</b> : il doit être activé.</li><li>Dans la même liste, touche <b>Sites web Safari</b> → <b>Lorsque l\'app est active</b>, et active <b>Position exacte</b>.</li><li>Reviens dans Tagada et touche le bouton ◎ sur la carte.</li>'
+      : '<li>Vérifie que la <b>Position</b> du téléphone est activée (menu du haut de l\'écran).</li><li>Ouvre <b>Chrome</b> → les <b>3 points</b> → <b>Paramètres</b> → <b>Paramètres des sites</b> → <b>Tous les sites</b>.</li><li>Touche <b>' + location.hostname + '</b> → <b>Position</b> → <b>Autoriser</b>.</li><li>Pour une position précise : <b>Paramètres</b> du téléphone → <b>Applications</b> → <b>Chrome</b> → <b>Autorisations</b> → <b>Position</b> → active <b>Utiliser la position exacte</b>.</li><li>Reviens dans Tagada et touche le bouton ◎ sur la carte.</li>';
+  const titre = cas === 'silence' ? '📍 Ta position ne répond pas' : '📍 Tagada n\'a pas accès à ta position';
+  const intro = cas === 'silence' ? 'Le téléphone ne donne pas la position à Tagada, sans doute parce que la demande d\'autorisation a été cachée ou bloquée. Autorise-la à la main :' : 'Sans la position, la carte et l\'enregistrement des balades ne peuvent pas fonctionner.';
+  fenetre(`<h2>${titre}</h2><p style="margin:0 0 8px">${intro}</p>
+    <ol style="margin:0 0 12px;padding-left:20px;display:flex;flex-direction:column;gap:6px">${etapes}</ol>
+    <p class="petit" style="margin:0 0 10px;opacity:.7">Détails pour Jérémy : autorisation « ${DIAG.perm} » · réponse ${DIAG.err} · ${Math.round((Date.now() - DIAG.debut) / 1000)} s · ${window.isSecureContext ? 'sécurisé' : 'non sécurisé'} · ${matchMedia('(display-mode: standalone)').matches ? 'icône' : 'navigateur'}</p>
+    <button class="btn laiton" id="al-ok">J'ai compris</button>`, b => { $('#al-ok', b).onclick = fermer; });
+}
+function rendreBalade() {
+  const el = $('#ecran-balade');
+  if (!$('#carte', el)) {
+    el.innerHTML = `<div style="position:relative"><div id="carte"></div>
+      <button id="recentrer" aria-label="Me recentrer" style="position:absolute;left:12px;bottom:34px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4a2e1c" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></div>
+      <div id="balade-panneau"></div>`;
+    $('#recentrer').onclick = () => { B.suivre = true; const ll = B.point.getLatLng(); if (ll.lat && B.carte.hasLayer(B.point)) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); /* hors balade : on redemande toujours la position, avec un message qui donne la précision */ if (B.watch == null) localiser(true); else toast('Position GPS : ±' + Math.round(B.precision || 0) + ' m'); };
+    setTimeout(initCarte, 30);
+  } else if (B.carte) setTimeout(() => B.carte.invalidateSize(), 30);
+  panneauBalade();
+}
+function panneauBalade() {
+  const p = $('#balade-panneau'); if (!p) return;
+  if (B.etat === 'pret') {
+    const dern = D.sorties.filter(s => s.type === 'balade').slice(-3).reverse();
+    p.innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:12px">
+      ${P.guide ? `<div class="alerte" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span><strong>Parcours à suivre :</strong><br>${esc(P.guide.nom)} · ${km(P.guide.distance)} km</span><button class="btn contour" id="g-stop" style="width:auto;height:40px;font-size:14px">Retirer</button></div>` : `<button class="btn contour" id="g-choisir" style="height:44px;font-size:15px">Suivre un parcours enregistré</button>`}
+      <button class="btn foret" id="partir">Partir avec ${esc(nomCheval())}</button>
+      <div class="alerte"><strong>À cheval en forêt wallonne :</strong> routes et chemins (plus d'1 m de large) autorisés ; sentiers étroits interdits, sauf balisage spécial. En période de chasse, respectez les panneaux rouges.</div>
+      <p class="petit" style="margin:0">Garde le téléphone dans une poche fermée ou une sacoche bien fixée : l'application reconnaît les allures grâce aux secousses. L'écran reste allumé pendant la balade (tu peux baisser la luminosité).</p>
+      ${dern.length ? `<h2 style="margin:6px 0 0">Dernières balades</h2><div class="liste">${dern.map(s => `<div><span>${dateFr(s.debut)}<br><span class="petit">${km(s.distance)} km · ${duree(s.duree)} · ${nb(s.kcal)} kcal</span></span><button class="btn contour" data-garder="${s.id}" style="width:auto;height:40px;font-size:13px;padding:0 10px">Enregistrer le parcours</button></div>`).join('')}</div>` : ''}
+    </div>`;
+    $('#partir').onclick = demarrerBalade;
+    const gs = $('#g-stop'); if (gs) gs.onclick = arreterGuide;
+    const gc = $('#g-choisir'); if (gc) gc.onclick = () => { if (!D.itineraires.length) { toast('Aucun parcours enregistré pour l\'instant.'); return; } aller('parcours'); };
+    $$('[data-garder]', p).forEach(b => b.onclick = () => { const x = D.sorties.find(y => y.id === b.dataset.garder); if (x) enregistrerParcours(x.trace, 'Balade du ' + dateFr(x.debut)); });
+    return;
+  }
+  const s = B.s;
+  p.innerHTML = `<div style="background:var(--foret);color:#fff;padding:14px 20px">
+      <div style="display:flex;justify-content:space-between;font-size:13px;color:#d7e6d3"><span>${esc(nomCheval())}</span><span>${B.etat === 'pause' ? '❚❚ en pause' : '● enregistrement'}</span></div>
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px"><div>
+        <div style="font-size:14px;color:#d7e6d3">Allure en ce moment</div>
+        <div class="allure-grande" id="b-allure">${NOM_ALLURE[s.allure]}</div>
+        <div style="font-size:14px;color:#d7e6d3" id="b-cadence"></div></div>${fer(80)}</div></div>
+    <div class="section" style="display:flex;flex-direction:column;gap:16px">
+      <div id="b-gps" class="alerte" style="display:none"></div>
+      ${P.guide ? `<div id="b-guide" class="alerte"><strong>${esc(P.guide.nom)}</strong> : en attente du GPS…</div>` : ''}
+      <div class="chiffres"><div><b id="b-duree">0:00</b><span class="petit"> durée</span></div><div><b id="b-dist">0,0</b><span class="petit"> km</span></div><div><b id="b-vit">0</b><span class="petit"> km/h</span></div></div>
+      <div><h2>Le ruban de la sortie</h2><div class="ruban" id="b-ruban"></div>
+      <div class="legende" style="margin-top:8px">${['pas', 'trot', 'galop', 'arret'].map(g => `<span><i style="background:${COUL[g]}"></i>${NOM_ALLURE[g]}</span>`).join('')}</div></div>
+      <div class="deux"><div><div class="petit">Pour ${esc(nomCheval())}</div><div class="gros" id="b-foulees">0 foulées</div></div>
+        <div><div class="petit">Pour toi</div><div class="gros" id="b-kcal">0 kcal</div><div class="petit">estimation, ${nb(D.cavalier.poids)} kg</div></div></div>
+      <button class="btn" id="b-poche" style="background:#1b1410;color:#fff">🌙 Mode poche</button>
+      <div class="rang" style="grid-template-columns:1fr 1fr 88px">
+        <button class="btn contour" id="b-pause">${B.etat === 'pause' ? 'Reprendre' : 'Pause'}</button>
+        <button class="btn" style="background:var(--nuit);color:#fff" id="b-fin">Rentrer</button>
+        <button class="btn rouge" id="b-sos">SOS</button></div>
+    </div>`;
+  $('#b-pause').onclick = () => { B.etat = B.etat === 'pause' ? 'route' : 'pause'; B.derniere = null; panneauBalade(); };
+  $('#b-fin').onclick = () => confirmer('Terminer la balade ?', finirBalade, 'Terminer');
+  $('#b-poche').onclick = entrerModePoche;
+  $('#b-sos').onclick = () => confirmer('Envoyer un SMS d\'alerte avec ta position ?', envoyerSOS, 'Envoyer');
+  majBalade();
+}
+function demarrerBalade() { if (P.guide) demanderBoussole(); autoriserMouvement().then(demarrerBaladeSuite); }
+function demarrerBaladeSuite() {
+  if (!navigator.geolocation) { toast('Le GPS n\'est pas disponible sur ce téléphone.'); return; }
+  B.s = nouvelleSortie(); P.hors = 0; P.alerte = false; P.arrive = false; P.rejoint = false; P.sensOk = false; P.dernierLL = null; P.capMarche = null; B.etat = 'route'; B.derniere = null; B.vitesse = null; B.suivre = true;
+  if (B.trace) B.trace.setLatLngs([]);
+  Ecran.garder(true);
+  demarrerMouvement();
+  M.surPic = detecterChute;
+  B.watch = navigator.geolocation.watchPosition(surPosition, err => { const g = $('#b-gps'); if (g) { g.style.display = 'block'; g.textContent = err.code === 1 ? (aideLocalisation(), 'Autorise la localisation pour Tagada (voir les explications).') : 'Recherche du signal GPS…'; } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+  B.dernierTick = null; B.allureCalc = null; B.tick = setInterval(tickBalade, 250);
+  panneauBalade();
+}
+function surPosition(p) {
+  const c = p.coords, ll = [c.latitude, c.longitude], t = p.timestamp;
+  B.precision = c.accuracy; B.point.setLatLng(ll); if (!B.carte.hasLayer(B.point)) B.point.addTo(B.carte);
+  if (B.suivre) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15), { animate: false });
+  if (P.guide && B.etat === 'route') majGuide(ll, c.accuracy);
+  const g = $('#b-gps'); if (g) { g.style.display = c.accuracy > 40 ? 'block' : 'none'; g.textContent = 'Signal GPS faible (±' + Math.round(c.accuracy) + ' m) : la distance peut être imprécise.'; }
+  if (B.etat !== 'route' || c.accuracy > 40) return;
+  if (B.derniere) {
+    const d = distanceGPS(B.derniere.ll, ll), dt = (t - B.derniere.t) / 1000;
+    if (dt > 0) { const v = c.speed != null && c.speed >= 0 ? c.speed : d / dt; B.vitesse = B.vitesse == null ? v : B.vitesse * 0.6 + v * 0.4; }
+    if (d < 3) return;
+    if (d / Math.max(dt, 1) < 20) B.s.distance += d;   // ignore les sauts GPS impossibles (> 70 km/h)
+  }
+  B.derniere = { ll, t }; B.s.trace.push([+ll[0].toFixed(6), +ll[1].toFixed(6)]); B.trace.addLatLng(ll);
+}
+function classerAllure(kmh, mv) {
+  const mouv = mv.ok, fiable = mouv && mv.conf > 0.3;
+  if (kmh != null && B.precision != null && B.precision <= 30) {
+    if (kmh < 1.5 && (!mouv || mv.std < 0.8)) return 'arret';
+    if (kmh < 7) return 'pas';
+    if (kmh < 9.5) return fiable && mv.freq > 2.2 ? 'trot' : (kmh < 8 ? 'pas' : 'trot');
+    if (kmh < 16) return fiable && mv.freq < 2.0 && mv.std > 3 ? 'galop' : 'trot';
+    return 'galop';
+  }
+  if (!mouv) return 'arret';
+  if (mv.std < 0.6) return 'arret';
+  if (fiable && mv.freq >= 2.3) return 'trot';
+  if (fiable && mv.freq >= 1.4 && mv.std > 2.5) return 'galop';
+  return 'pas';
+}
+function cadenceFoulees(g, mv) {
+  const f = mv.ok && mv.conf > 0.3 ? mv.freq : 0;
+  if (g === 'trot') return f >= 2 && f <= 3.6 ? f / 2 : 1.3;
+  if (g === 'galop') return f >= 1.3 && f <= 2.4 ? f : 1.7;
+  if (g === 'pas') return f >= 1.4 && f <= 2.8 ? f / 2 : 0.9;
+  return 0;
+}
+function tickBalade() {
+  if (B.etat !== 'route') { B.dernierTick = null; return; }
+  /* Chrono à la seconde, calculé sur le temps réel écoulé (reste juste même si le téléphone ralentit). */
+  const maintenant = Date.now(); let dt = B.dernierTick ? Math.max(0, (maintenant - B.dernierTick) / 1000) : 0.25;
+  B.dernierTick = maintenant;
+  if (dt > 8) {
+    /* Le téléphone a été verrouillé ou l'appli mise de côté : on garde le temps écoulé (compté « à l'arrêt »,
+       l'allure n'étant pas connue) et le trou sera relié au prochain point GPS. */
+    const s0 = B.s; s0.duree += dt; s0.allures.arret += dt; s0.kcal += MET.arret * (Number(D.cavalier.poids) || 75) * dt / 3600;
+    s0.coupures = (s0.coupures || 0) + dt; s0.ruban.push({ g: 'arret', s: dt });
+    toast('Enregistrement interrompu pendant ' + duree(dt) + '. La balade continue.');
+    majBalade(); return;
+  }
+  const s = B.s, kmh = B.vitesse != null ? B.vitesse * 3.6 : null;
+  /* L'allure est recalculée chaque seconde ; le chrono, lui, avance tous les quarts de seconde. */
+  if (!B.allureCalc || maintenant - B.allureCalc.t >= 1000) { const mv = analyseMouvement(), g0 = classerAllure(kmh, mv); B.allureCalc = { t: maintenant, g: g0, cad: cadenceFoulees(g0, mv) }; }
+  const g = B.allureCalc.g, cad = B.allureCalc.cad;
+  s.allure = g; s.cadence = cad; s.duree += dt; s.allures[g] += dt; s.foulees += cad * dt;
+  s.kcal += MET[g] * (Number(D.cavalier.poids) || 75) * dt / 3600;
+  const der = s.ruban[s.ruban.length - 1]; if (der && der.g === g) der.s += dt; else s.ruban.push({ g, s: dt });
+  if (kmh != null) B.vitesseAff = kmh;
+  majBalade();
+}
+function rubanHTML(ruban, total) { return ruban.map(r => `<div style="width:${(r.s / (total || 1) * 100).toFixed(2)}%;background:${COUL[r.g]}"></div>`).join(''); }
+function majBalade() {
+  const s = B.s; if (!s || !$('#b-duree')) return;
+  $('#b-allure').textContent = NOM_ALLURE[s.allure];
+  $('#b-cadence').textContent = s.cadence ? Math.round(s.cadence * 60) + ' foulées par minute' : 'à l\'arrêt';
+  $('#b-duree').textContent = chrono(s.duree); $('#b-dist').textContent = km(s.distance);
+  $('#b-vit').textContent = nb(B.vitesseAff || 0);
+  $('#b-ruban').innerHTML = rubanHTML(s.ruban, s.duree);
+  $('#b-foulees').textContent = nb(s.foulees) + ' foulées'; $('#b-kcal').textContent = nb(s.kcal) + ' kcal';
+}
+function arreterCapteursBalade() {
+  quitterModePoche();
+  if (B.watch != null) navigator.geolocation.clearWatch(B.watch); B.watch = null;
+  clearInterval(B.tick); B.tick = null; M.surPic = null; arreterMouvement(); Ecran.garder(false);
+}
+function finirBalade() {
+  arreterCapteursBalade();
+  const s = B.s; B.etat = 'pret';
+  if (s.duree >= 60) { s.foulees = Math.round(s.foulees); s.kcal = Math.round(s.kcal); s.distance = Math.round(s.distance); D.sorties.push(s); sauver(); bilanBalade(s); }
+  else toast('Balade trop courte (moins d\'une minute) : non enregistrée.');
+  B.s = null; panneauBalade();
+}
+function bilanBalade(s) {
+  const lignes = ['pas', 'trot', 'galop', 'arret'].map(g => `<div><span>${NOM_ALLURE[g]}</span><span>${duree(s.allures[g])}${g !== 'arret' ? ' · ' + nb(MET[g] * (Number(D.cavalier.poids) || 75) * s.allures[g] / 3600) + ' kcal' : ''}</span></div>`).join('');
+  fenetre(`<div class="petit">${esc(nomCheval())} · ${dateFr(s.debut)}</div><h1>Balade terminée</h1>
+    <div style="font-size:16px"><b>${km(s.distance)}</b> km · <b>${duree(s.duree)}</b> · <b>${nb(s.distance / 1000 / (s.duree / 3600 || 1), 1)}</b> km/h moy.</div>
+    <div class="deux"><div><div class="petit">Foulées de ${esc(nomCheval())}</div><div class="gros">${nb(s.foulees)}</div></div><div><div class="petit">Tes calories</div><div class="gros">${nb(s.kcal)} kcal</div></div></div>
+    <div class="ruban">${rubanHTML(s.ruban, s.duree)}</div>
+    <div class="liste">${lignes}</div>
+    <p class="petit" style="margin:0">Les calories et les foulées sont des estimations.</p>
+    <button class="btn foret" id="f-garder">Enregistrer comme parcours</button>
+    <button class="btn contour" id="f-ok">Fermer</button>`, b => {
+    $('#f-ok', b).onclick = fermer; $('#f-garder', b).onclick = () => enregistrerParcours(s.trace, P.guide ? P.guide.nom : 'Balade du ' + dateFr(s.debut));
+  });
+}
+function exporterGPX(s) {
+  const pts = s.trace.map(p => `<trkpt lat="${p[0]}" lon="${p[1]}"></trkpt>`).join('');
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Tagada" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Balade ${dateFr(s.debut)}</name><trkseg>${pts}</trkseg></trk></gpx>`;
+  enregistrerFichier('balade-' + s.debut.slice(0, 10) + '.gpx', gpx, 'application/gpx+xml');
+}
+function enregistrerFichier(nom, contenu, type) {
+  if (natif?.saveFile) { const ok = natif.saveFile(nom, contenu, type); toast(ok ? 'Fichier enregistré dans Téléchargements : ' + nom : 'Impossible d\'enregistrer le fichier.'); return; }
+  try {
+    const url = URL.createObjectURL(new Blob([contenu], { type })), a = document.createElement('a');
+    a.href = url; a.download = nom; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000); toast('Fichier téléchargé : ' + nom);
+  } catch (e) { toast('Impossible d\'enregistrer le fichier.'); }
+}
+/* Chute : un choc fort puis plus aucun mouvement pendant 20 secondes. */
+function detecterChute(m, t) {
+  if (B.etat !== 'route' || !D.cavalier.urgence) return;
+  if (m > 35 && !B.chute) B.chute = { t };
+  if (B.chute && !B.chute.alerte && t - B.chute.t > 20000) {
+    const mv = analyseMouvement();
+    if (mv.ok && mv.std < 0.35 && (B.vitesse || 0) < 0.5) alerteChute(); else B.chute = null;
+  }
+}
+function alerteChute() {
+  B.chute.alerte = true; let n = 30;
+  fenetre(`<h1>Tout va bien ?</h1><p>Une chute a peut-être été détectée. Sans réponse, le SMS d'alerte s'ouvrira pour ${esc(D.cavalier.urgenceNom || D.cavalier.urgence)} dans <b id="f-n">30</b> secondes.</p>
+    <div class="rang r2"><button class="btn foret" id="f-ok">Oui, ça va</button><button class="btn rouge" id="f-sos">Alerter</button></div>`, b => {
+    const iv = setInterval(() => { n--; const e = $('#f-n'); if (e) e.textContent = n; if (n <= 0) { clearInterval(iv); fermer(); envoyerSOS(); B.chute = null; } }, 1000);
+    $('#f-ok', b).onclick = () => { clearInterval(iv); fermer(); B.chute = null; };
+    $('#f-sos', b).onclick = () => { clearInterval(iv); fermer(); envoyerSOS(); B.chute = null; };
+  });
+}
+function envoyerSOS() {
+  const num = (D.cavalier.urgence || '').replace(/[^\d+]/g, '');
+  if (!num) { toast('Ajoute un contact d\'urgence dans le Carnet (onglet Fiche).'); aller('carnet', 'fiche'); return; }
+  const ll = B.point && B.point.getLatLng();
+  const pos = ll && ll.lat ? ` Ma position : https://maps.google.com/?q=${ll.lat.toFixed(5)},${ll.lng.toFixed(5)}` : '';
+  location.href = 'sms:' + num + (/iPhone|iPad|iPod/.test(navigator.userAgent) ? '&body=' : '?body=') + encodeURIComponent('Alerte Tagada : j\'ai besoin d\'aide pendant ma balade à cheval.' + pos);
+}
+
+/* ---------- PARCOURS : enregistrer, suivre comme un GPS, partager ---------- */
+const P = { onglet: 'mes', guide: null, cumul: [], couche: null, depart: null, hors: 0, alerte: false, arrive: false };
+function longueur(tr) { let d = 0; for (let i = 1; i < tr.length; i++) d += distanceGPS(tr[i - 1], tr[i]); return d; }
+function simplifier(tr, pas = 8) {
+  if (tr.length < 3) return tr.slice();
+  const out = [tr[0]]; let der = tr[0];
+  for (let i = 1; i < tr.length - 1; i++) if (distanceGPS(der, tr[i]) >= pas) { out.push(tr[i]); der = tr[i]; }
+  out.push(tr[tr.length - 1]); return out;
+}
+function enregistrerParcours(trace, nomDefaut) {
+  if (!trace || trace.length < 2) { toast('Pas assez de points GPS pour enregistrer ce parcours.'); return; }
+  const fo = forumD();
+  fenetre(`<h2>Enregistrer ce parcours</h2>
+    <label class="champ">Nom du parcours<input id="p-nom" maxlength="60" value="${esc(nomDefaut)}"></label>
+    <label class="champ">Remarque (facultatif)<input id="p-note" maxlength="200" placeholder="ex. passage boueux après le pont"></label>
+    <label style="display:flex;gap:10px;align-items:center;font-size:15px"><input type="checkbox" id="p-pub" checked style="width:24px;height:24px;accent-color:var(--cuir);flex:none">Partager avec tous les cavaliers de Tagada</label>
+    ${fo.pseudo ? '' : '<label class="champ">Ton pseudo (affiché avec le parcours)<input id="p-pseudo" maxlength="24" placeholder="ex. Cavalier de Cerfontaine"></label>'}
+    <div class="petit">Pour protéger l'adresse de ton écurie, les 200 premiers et derniers mètres ne sont pas publiés.</div>
+    <div class="rang r2"><button class="btn contour" id="p-non">Annuler</button><button class="btn laiton" id="p-oui">Enregistrer</button></div>`, b => {
+    $('#p-non', b).onclick = fermer;
+    $('#p-oui', b).onclick = () => {
+      const pub = $('#p-pub', b).checked, ps = $('#p-pseudo', b);
+      if (pub && ps) { const v = ps.value.replace(/\s+/g, ' ').trim(); if (v.length < 2) { toast('Choisis un pseudo de 2 lettres au moins.'); return; } fo.pseudo = v; }
+      const tr = simplifier(trace);
+      const it = { id: id(), nom: $('#p-nom', b).value.trim() || nomDefaut, note: $('#p-note', b).value.trim(), date: aujourdHui(), distance: Math.round(longueur(tr)), trace: tr };
+      D.itineraires.push(it); sauver(); fermer();
+      if (pub) publierParcours(it); else toast('Parcours enregistré dans l\'onglet Parcours');
+    };
+  });
+}
+function gpxDe(it) {
+  const pts = it.trace.map(p => `<trkpt lat="${p[0]}" lon="${p[1]}"></trkpt>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Tagada" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>${esc(it.nom)}</name><desc>${esc(it.note || '')}</desc></metadata><trk><name>${esc(it.nom)}</name><trkseg>${pts}</trkseg></trk></gpx>`;
+}
+function nomFichier(t) { return (t || 'parcours').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '-').slice(0, 40) || 'parcours'; }
+function partagerParcours(it) {
+  const nom = nomFichier(it.nom) + '.gpx', gpx = gpxDe(it);
+  if (natif?.shareFile) { if (!natif.shareFile(nom, gpx, 'application/gpx+xml')) toast('Le partage n\'a pas fonctionné.'); return; }
+  try {
+    const f = new File([gpx], nom, { type: 'application/gpx+xml' });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: it.nom }).catch(() => {}); return; }
+  } catch (e) {}
+  enregistrerFichier(nom, gpx, 'application/gpx+xml');
+}
+function lireGPX(texte) {
+  const doc = new DOMParser().parseFromString(texte, 'application/xml');
+  let pts = Array.from(doc.getElementsByTagName('trkpt'));
+  if (!pts.length) pts = Array.from(doc.getElementsByTagName('rtept'));
+  if (!pts.length) pts = Array.from(doc.getElementsByTagName('wpt'));
+  const trace = pts.map(p => [parseFloat(p.getAttribute('lat')), parseFloat(p.getAttribute('lon'))]).filter(p => isFinite(p[0]) && isFinite(p[1]));
+  const n = doc.getElementsByTagName('name')[0], d = doc.getElementsByTagName('desc')[0];
+  return { trace, nom: n ? n.textContent.trim() : '', note: d ? d.textContent.trim() : '' };
+}
+$('#fichier-gpx').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const g = lireGPX(r.result);
+      if (g.trace.length < 2) throw 0;
+      const tr = simplifier(g.trace);
+      D.itineraires.push({ id: id(), nom: g.nom || f.name.replace(/\.gpx$/i, ''), note: g.note, date: aujourdHui(), distance: Math.round(longueur(tr)), trace: tr, recu: true });
+      sauver(); toast('Parcours ajouté'); rendreParcours();
+    } catch (er) { toast('Ce fichier n\'est pas un parcours GPX valide.'); }
+  };
+  r.readAsText(f); e.target.value = '';
+};
+function ongletsParcours(actif) {
+  const sur = actif === 'tous' ? 'Balades partagées par les membres' : actif === 'officiel' ? 'Itinéraires équestres balisés' : 'Balades enregistrées et reçues';
+  const bo = (cle, txt) => `<button class="btn ${actif === cle ? 'laiton' : 'contour'}" data-onglet="${cle}" style="height:auto;min-height:48px;font-size:13px;line-height:1.15;padding:4px 6px">${txt}</button>`;
+  return `<div class="entete bandeau" style="--photo:url(img/entete-parcours.jpg)"><div class="sur">${sur}</div><h1>Parcours</h1>
+    <div class="rang r3" style="margin-top:12px">${bo('mes', 'Mes parcours')}${bo('tous', 'Itinéraires des membres')}${bo('officiel', 'Pistes officielles')}</div></div>`;
+}
+function lierOnglets(el) { $$('[data-onglet]', el).forEach(b => b.onclick = () => { P.onglet = b.dataset.onglet; rendreParcours(); }); }
+function rendreParcours() {
+  if (P.onglet === 'tous') { rendreCommunaute(); return; }
+  if (P.onglet === 'officiel') { rendrePistes(); return; }
+  const el = $('#ecran-parcours'), liste = D.itineraires.slice().reverse();
+  el.innerHTML = `${ongletsParcours('mes')}
+    <div class="section" style="display:flex;flex-direction:column;gap:12px">
+      ${P.guide ? `<div class="alerte"><strong>Parcours suivi :</strong> ${esc(P.guide.nom)} <button class="btn contour" id="p-stop" style="height:40px;margin-top:8px;font-size:14px">Ne plus suivre</button></div>` : ''}
+      ${liste.length ? liste.map(it => `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
+          <div><div class="titre" style="font-weight:800;font-size:18px">${esc(it.nom)}</div>
+          <div class="petit">${km(it.distance)} km · ${dateFr(it.date)}${String(it.source || '').startsWith('osm-') ? ' · piste officielle' : it.auteur ? ' · de ' + esc(it.auteur) : it.recu ? ' · reçu' : ''}${it.publie ? ' · partagé ✓' : ''}</div>
+          ${it.note ? `<div style="font-size:14px;color:#4f3b2d;margin-top:4px">${esc(it.note)}</div>` : ''}</div>
+          <div class="rang" style="grid-template-columns:1fr 1fr 52px">
+            <button class="btn foret" data-suivre="${it.id}" style="height:44px;font-size:15px">Suivre</button>
+            <button class="btn contour" data-partager="${it.id}" style="height:44px;font-size:15px">Partager</button>
+            <button class="btn contour" data-plus="${it.id}" style="height:44px;font-size:18px;padding:0" aria-label="Plus d'options">⋯</button></div>
+        </div>`).join('') : `<p style="margin:0">Aucun parcours pour l'instant.</p><p class="petit" style="margin:0">À la fin d'une balade, touche « Enregistrer comme parcours ». Tu pourras ensuite le suivre comme un GPS ou l'envoyer à tes amis.</p>`}
+      <button class="btn laiton" id="p-import">Importer un parcours reçu (fichier GPX)</button>
+      <p class="petit" style="margin:0">Un ami t'a envoyé un parcours par WhatsApp ou par mail ? Enregistre le fichier sur ton téléphone, puis touche ce bouton pour l'ajouter.</p>
+    </div>`;
+  lierOnglets(el);
+  const trouve = idp => D.itineraires.find(x => x.id === idp);
+  $('#p-import').onclick = () => $('#fichier-gpx').click();
+  const st = $('#p-stop'); if (st) st.onclick = () => { arreterGuide(); rendreParcours(); };
+  $$('[data-suivre]', el).forEach(b => b.onclick = () => suivreParcours(trouve(b.dataset.suivre)));
+  $$('[data-partager]', el).forEach(b => b.onclick = () => partagerParcours(trouve(b.dataset.partager)));
+  $$('[data-plus]', el).forEach(b => b.onclick = () => {
+    const it = trouve(b.dataset.plus);
+    fenetre(`<h2>${esc(it.nom)}</h2>
+      <label class="champ">Nom<input id="p-nom" value="${esc(it.nom)}"></label>
+      <label class="champ">Remarque<input id="p-note" value="${esc(it.note || '')}"></label>
+      ${it.source ? '' : it.publie ? '<button class="btn contour" id="p-depub">Ne plus partager avec les cavaliers</button>' : '<button class="btn foret" id="p-pub">Partager avec tous les cavaliers</button>'}
+      <div class="rang r2"><button class="btn rouge" id="p-sup">Supprimer</button><button class="btn laiton" id="p-ok">Enregistrer</button></div>`, f => {
+      const bp = $('#p-pub', f); if (bp) bp.onclick = () => { fermer(); if (!forumD().pseudo) { demanderPseudo(() => publierParcours(it)); } else publierParcours(it); };
+      const bd = $('#p-depub', f); if (bd) bd.onclick = () => { fermer(); retirerParcours(it.publie, () => { delete it.publie; sauver(); rendreParcours(); }); };
+      $('#p-ok', f).onclick = () => { it.nom = $('#p-nom', f).value.trim() || it.nom; it.note = $('#p-note', f).value.trim(); sauver(); fermer(); rendreParcours(); };
+      $('#p-sup', f).onclick = () => { fermer(); confirmer('Supprimer ce parcours ?', () => { D.itineraires = D.itineraires.filter(x => x.id !== it.id); if (P.guide && P.guide.id === it.id) arreterGuide(); sauver(); rendreParcours(); }, 'Supprimer'); };
+    });
+  });
+}
+function calculerCumul() {
+  const tr = P.guide.trace; P.cumul = [0];
+  for (let i = 1; i < tr.length; i++) P.cumul.push(P.cumul[i - 1] + distanceGPS(tr[i - 1], tr[i]));
+  P.virages = trouverVirages(tr, P.cumul);
+}
+function suivreParcours(it) {
+  if (!it) return;
+  demanderBoussole();
+  P.guide = it; P.hors = 0; P.alerte = false; P.arrive = false; P.rejoint = false; P.sensOk = false; P.angle = null;
+  calculerCumul();
+  aller('balade'); afficherGuide();
+}
+function afficherGuide() {
+  if (!B.carte) { setTimeout(afficherGuide, 150); return; }
+  if (P.couche) { P.couche.remove(); P.couche = null; } if (P.depart) { P.depart.remove(); P.depart = null; }
+  if (!P.guide) return;
+  const officiel = String(P.guide.source || P.guide.id || '').startsWith('osm-');
+  P.couche = L.polyline(P.guide.trace, officiel ? { color: '#7b3fbf', weight: 7, opacity: 0.9 } : { color: COULEUR_MEMBRES, weight: 7, opacity: 0.9, dashArray: '10 8' }).addTo(B.carte);
+  P.depart = L.circleMarker(P.guide.trace[0], { radius: 9, color: '#fff', weight: 3, fillColor: '#2f5d3a', fillOpacity: 1 }).addTo(B.carte).bindTooltip('Départ');
+  B.carte.fitBounds(P.couche.getBounds(), { padding: [30, 30] }); B.suivre = false;
+}
+function redessinerGuide() {
+  if (P.couche) P.couche.setLatLngs(P.guide.trace);
+  if (P.depart) P.depart.setLatLng(P.guide.trace[0]);
+}
+function arreterGuide() { P.guide = null; P.rejoint = false; P.sensOk = false; P.cible = null; if (P.couche) P.couche.remove(); if (P.depart) P.depart.remove(); P.couche = P.depart = null; panneauBalade(); }
+
+/* Cap (en degrés, 0 = nord) pour aller du point a au point b. */
+function capGPS(a, b) {
+  const r = Math.PI / 180, dl = (b[1] - a[1]) * r;
+  const y = Math.sin(dl) * Math.cos(b[0] * r), x = Math.cos(a[0] * r) * Math.sin(b[0] * r) - Math.sin(a[0] * r) * Math.cos(b[0] * r) * Math.cos(dl);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+function pointCardinal(c) { return ['nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest'][Math.round(c / 45) % 8]; }
+function texteDistance(m) { return m < 1000 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : km(m) + ' km'; }
+
+/* Boussole : le téléphone donne la direction dans laquelle il pointe. Sinon, on prend le sens de marche (GPS). */
+function demanderBoussole() {
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().then(st => { if (st === 'granted') ecouterBoussole(); }).catch(() => {});
+    } else ecouterBoussole();
+  } catch (e) {}
+}
+function ecouterBoussole() {
+  if (P.ecoute) return; P.ecoute = true;
+  const f = e => {
+    let h = null;
+    if (e.webkitCompassHeading != null) h = e.webkitCompassHeading;
+    else if (e.absolute && e.alpha != null) h = 360 - e.alpha;
+    if (h == null) return;
+    const o = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    P.capBoussole = (h + o + 360) % 360; P.tBoussole = Date.now(); orienterFleche();
+  };
+  window.addEventListener('deviceorientationabsolute', f);
+  window.addEventListener('deviceorientation', f);
+}
+function capActuel() {
+  if (P.tBoussole && Date.now() - P.tBoussole < 3000) return { cap: P.capBoussole, source: 'boussole' };
+  if (P.capMarche != null) return { cap: P.capMarche, source: 'marche' };
+  return null;
+}
+function boussoleHTML() {
+  return `<div style="flex:none;width:70px;height:70px;border-radius:50%;background:#fff;border:3px solid #2f5d3a;display:flex;align-items:center;justify-content:center">
+    <svg id="b-fleche" viewBox="0 0 40 40" width="50" height="50" style="transition:transform .25s linear"><path d="M20 3 L32 33 L20 26 L8 33 Z" fill="#e06a1f" stroke="#2b1d13" stroke-width="1.5" stroke-linejoin="round"/></svg></div>`;
+}
+function orienterFleche() {
+  const f = document.getElementById('b-fleche'); if (!f || !P.cible || !P.ici) return;
+  const vers = capGPS(P.ici, P.cible), c = capActuel();
+  const voulu = c ? vers - c.cap : vers;
+  if (P.angle == null) P.angle = voulu;
+  else { let d = ((voulu - P.angle) % 360 + 540) % 360 - 180; P.angle += d; }   // tourne par le plus court chemin
+  f.style.transform = 'rotate(' + P.angle + 'deg)';
+  const t = document.getElementById('b-cap');
+  if (t) t.textContent = !c ? 'Direction : vers le ' + pointCardinal(vers) + ' (le nord est en haut de la carte)'
+    : c.source === 'boussole' ? 'Suis la flèche' : 'Suis la flèche (calculée sur ton sens de marche)';
+}
+
+/* Virages marqués du parcours, pour les annoncer à l'écran (sans voix). */
+function trouverVirages(tr, cumul) {
+  const res = [], n = tr.length;
+  for (let i = 1; i < n - 1; i++) {
+    let a = i - 1; while (a > 0 && cumul[i] - cumul[a] < 25) a--;
+    let b = i + 1; while (b < n - 1 && cumul[b] - cumul[i] < 25) b++;
+    if (cumul[i] - cumul[a] < 15 || cumul[b] - cumul[i] < 15) continue;
+    const d = ((capGPS(tr[i], tr[b]) - capGPS(tr[a], tr[i])) % 360 + 540) % 360 - 180;
+    if (Math.abs(d) < 50) continue;
+    const v = { s: cumul[i], angle: d, sens: Math.abs(d) > 150 ? 'demi' : d > 0 ? 'droite' : 'gauche' };
+    const der = res[res.length - 1];
+    if (der && v.s - der.s < 40) { if (Math.abs(v.angle) > Math.abs(der.angle)) res[res.length - 1] = v; }
+    else res.push(v);
+  }
+  return res;
+}
+function texteVirage(sAct) {
+  if (!P.sensOk || !P.virages) return '';
+  const v = P.virages.find(x => x.s > sAct + 5);
+  if (!v || v.s - sAct > 600) return '';
+  const fl = { gauche: '↰', droite: '↱', demi: '↶' }[v.sens], mot = { gauche: 'à gauche', droite: 'à droite', demi: 'demi-tour' }[v.sens];
+  const d = v.s - sAct;
+  return `<div style="display:flex;align-items:center;gap:12px;margin-top:8px"><span style="font-size:40px;line-height:1;font-weight:800">${fl}</span><span style="font-size:20px;font-weight:800">${d < 30 ? 'Maintenant' : 'Dans ' + texteDistance(d)} : ${mot}</span></div>`;
+}
+
+/* Distance entre la position et le tracé, point le plus proche, et distance restante jusqu'à l'arrivée. */
+function suiviGuide(ll) {
+  const tr = P.guide.trace, k = Math.cos(ll[0] * Math.PI / 180) * 111320, m = 110540;
+  const xy = p => [(p[1] - ll[1]) * k, (p[0] - ll[0]) * m];
+  let best = Infinity, bi = 0, bt = 0;
+  for (let i = 0; i < tr.length - 1; i++) {
+    const a = xy(tr[i]), b = xy(tr[i + 1]), dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+    let t = L2 ? -(a[0] * dx + a[1] * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+    const px = a[0] + t * dx, py = a[1] + t * dy, d = Math.hypot(px, py);
+    if (d < best) { best = d; bi = i; bt = t; }
+  }
+  const seg = P.cumul[bi + 1] - P.cumul[bi], total = P.cumul[P.cumul.length - 1], s = P.cumul[bi] + bt * seg;
+  const proche = [tr[bi][0] + bt * (tr[bi + 1][0] - tr[bi][0]), tr[bi][1] + bt * (tr[bi + 1][1] - tr[bi][1])];
+  return { ecart: best, reste: Math.max(0, total - s), s, bi, proche, total };
+}
+/* Au moment où l'on rejoint une boucle, on la fait commencer (et finir) à cet endroit. */
+function preparerBoucle(r) {
+  const tr = P.guide.trace;
+  if (tr.length < 4 || distanceGPS(tr[0], tr[tr.length - 1]) > 150) return;
+  const base = tr.slice(0, -1);
+  const tourne = [r.proche].concat(base.slice(r.bi + 1), base.slice(0, r.bi + 1), [r.proche]);
+  P.guide = Object.assign({}, P.guide, { trace: tourne, boucle: true });
+  calculerCumul(); redessinerGuide();
+}
+function inverserGuide() {
+  P.guide = Object.assign({}, P.guide, { trace: P.guide.trace.slice().reverse() });
+  calculerCumul(); redessinerGuide();
+}
+function majGuide(ll, precision) {
+  const el = $('#b-guide'); if (!P.guide || !el) return;
+  P.ici = ll;
+  if (!P.dernierLL) P.dernierLL = ll;
+  else if (precision <= 30 && distanceGPS(P.dernierLL, ll) >= 8) { P.capMarche = capGPS(P.dernierLL, ll); P.dernierLL = ll; }
+  let r = suiviGuide(ll);
+
+  /* 1. Pas encore sur le parcours : boussole vers le point le plus proche, aucune vibration. */
+  if (!P.rejoint) {
+    if (r.ecart <= 30 && precision <= 40) {
+      P.rejoint = true; P.hors = 0; P.alerte = false; P.sensOk = false;
+      preparerBoucle(r); r = suiviGuide(ll); P.s0 = r.s;
+      toast('Tu es sur le parcours. Bonne balade !');
+    } else {
+      P.cible = r.proche;
+      el.className = 'alerte';
+      el.innerHTML = `<div style="display:flex;align-items:center;gap:14px">${boussoleHTML()}<div><strong>Rejoins le parcours</strong><br>
+        <span style="font-size:24px;font-weight:800">${texteDistance(r.ecart)}</span><br><span class="petit" id="b-cap"></span></div></div>`;
+      P.angle = null; orienterFleche();
+      return;
+    }
+  }
+
+  /* 2. Sens de la balade : on le devine après 80 m sur le parcours. */
+  if (!P.sensOk) {
+    let d = r.s - P.s0;
+    if (P.guide.boucle && d > r.total / 2) d -= r.total;
+    if (Math.abs(d) >= 80) { if (d < 0) { inverserGuide(); r = suiviGuide(ll); } P.sensOk = true; }
+  }
+
+  /* 3. Sur le parcours : alerte (vibration) seulement si l'on en sort. */
+  if (precision <= 30) P.hors = r.ecart > 40 ? P.hors + 1 : 0;
+  if (P.hors >= 3 && !P.alerte) { P.alerte = true; try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {} }
+  if (P.alerte && r.ecart < 25) P.alerte = false;
+  if (P.sensOk && !P.arrive && r.reste < 30 && B.s && B.s.distance > 200) { P.arrive = true; toast('Arrivé au bout du parcours « ' + P.guide.nom + ' »'); }
+  el.className = P.alerte ? 'danger' : 'alerte';
+  if (P.alerte) {
+    P.cible = r.proche;
+    el.innerHTML = `<div style="display:flex;align-items:center;gap:14px">${boussoleHTML()}<div><strong>Tu t'écartes du parcours</strong><br>
+      <span style="font-size:24px;font-weight:800">${texteDistance(r.ecart)}</span><br><span class="petit" id="b-cap"></span></div></div>`;
+    P.angle = null; orienterFleche();
+  } else {
+    P.cible = null;
+    el.innerHTML = P.sensOk
+      ? `<strong>${esc(P.guide.nom)}</strong> : encore ${km(r.reste)} km${r.ecart > 25 ? ' · à ' + Math.round(r.ecart) + ' m du tracé' : ''}${texteVirage(r.s)}`
+      : `<strong>${esc(P.guide.nom)}</strong> : parcours rejoint ✓<br><span class="petit">Avance un peu : Tagada repère dans quel sens tu fais le parcours.</span>`;
+  }
+}
+
+/* ---------- CARNET ---------- */
+const C = { vue: 'fiche' };
+const TYPES_SOIN = ['Maréchal-ferrant', 'Vétérinaire', 'Ostéopathe', 'Dentiste', 'Vaccin', 'Vermifuge', 'Autre'];
+function champ(lib, cle, obj, opt = {}) {
+  const v = obj[cle] == null ? '' : obj[cle];
+  return `<label class="champ">${esc(lib)}<input data-obj="${opt.obj || 'cheval'}" data-cle="${cle}" type="${opt.type || 'text'}" ${opt.mode ? `inputmode="${opt.mode}"` : ''} value="${esc(v)}" placeholder="${esc(opt.ph || '')}"></label>`;
+}
+function rendreCarnet() {
+  const el = $('#ecran-carnet');
+  el.innerHTML = `<div class="entete bandeau" style="--photo:url(img/entete-carnet.jpg)"><div class="sur">Carnet de ${esc(nomCheval())}</div><h1>${C.vue === 'fiche' ? 'Fiche du cheval' : 'Travail et soins'}</h1>
+    <div class="onglets"><button data-v="fiche" class="${C.vue === 'fiche' ? 'actif' : ''}">Fiche du cheval</button><button data-v="travail" class="${C.vue === 'travail' ? 'actif' : ''}">Travail et soins</button></div></div><div id="c-contenu"></div>`;
+  $$('.onglets button', el).forEach(b => b.onclick = () => { C.vue = b.dataset.v; rendreCarnet(); });
+  if (C.vue === 'fiche') vueFiche(); else vueTravail();
+}
+function vueFiche() {
+  const c = D.cheval, k = D.cavalier;
+  $('#c-contenu').innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;gap:12px;align-items:center"><button class="photo" id="c-photo" aria-label="Choisir une photo du cheval">${c.photo ? `<img src="${esc(c.photo)}" alt="">` : 'Photo du cheval'}</button>
+      <div style="flex:1;display:flex;flex-direction:column;gap:8px">${champ('Nom du cheval', 'nom', c)}${champ('Race', 'race', c)}</div></div>
+    <div class="rang r2">
+      <label class="champ">Sexe<select data-obj="cheval" data-cle="sexe">${['', 'Jument', 'Hongre', 'Étalon'].map(s => `<option ${c.sexe === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+      ${champ('Né(e) le', 'naissance', c, { type: 'date' })}
+      ${champ('Taille au garrot (cm)', 'taille', c, { mode: 'numeric', ph: 'ex. 165' })}${champ('Poids (kg)', 'poids', c, { mode: 'numeric', ph: 'ex. 520' })}
+      ${champ('Robe', 'robe', c, { ph: 'ex. bai' })}${champ('N° de puce', 'puce', c, { mode: 'numeric', ph: '15 chiffres' })}
+    </div>
+    <h2 style="margin:4px 0 0">Propriétaire</h2>
+    <div class="rang r2">${champ('Nom et prénom', 'proprio', c)}${champ('Téléphone', 'proprioTel', c, { type: 'tel' })}</div>
+    <h2 style="margin:4px 0 0">Vaccins et vermifuge</h2>
+    <div class="rang r2">${champ('Dernier vaccin', 'vaccin', c, { type: 'date' })}${champ('Prochain rappel', 'vaccinProchain', c, { type: 'date' })}
+      ${champ('Dernier vermifuge', 'vermifuge', c, { type: 'date' })}${champ('Prochain vermifuge', 'vermifugeProchain', c, { type: 'date' })}</div>
+    <h2 style="margin:4px 0 0">Professionnels</h2>
+    <div class="rang r2">${champ('Vétérinaire', 'veto', c, { ph: 'nom et téléphone' })}${champ('Maréchal-ferrant', 'marechal', c, { ph: 'nom et téléphone' })}</div>
+    <h2 style="margin:4px 0 0">Toi, le cavalier</h2>
+    <div class="rang r2">${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}${champ('Contact d\'urgence : nom', 'urgenceNom', k, { obj: 'cavalier' })}</div>
+    ${champ('Contact d\'urgence : téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}
+    <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, l'application te demande si tout va bien, puis prépare un SMS avec ta position.</p>
+    <h2 style="margin:4px 0 0">Sauvegarde</h2>
+    <button class="btn contour" id="c-codepoche" style="font-size:15px">Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
+    ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}
+    <div class="rang r2"><button class="btn contour" id="c-export" style="font-size:15px">Sauvegarder mes données</button><button class="btn contour" id="c-import" style="font-size:15px">Restaurer</button></div>
+    <p class="petit" style="margin:0">Tagada · © Ducoeur J.</p>
+  </div>`;
+  $$('#c-contenu [data-cle]').forEach(i => i.onchange = () => { let v = i.value; if (i.dataset.cle === 'poids' && i.dataset.obj === 'cavalier') v = parseFloat(v.replace(',', '.')) || 75; D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré'); });
+  $('#c-photo').onclick = () => $('#fichier-photo').click();
+  const sc = $('#c-supcheval'); if (sc) sc.onclick = supprimerCheval;
+  $('#c-codepoche').onclick = () => choisirCodePoche(() => rendreCarnet());
+  $('#c-export').onclick = () => enregistrerFichier('tagada-sauvegarde-' + aujourdHui() + '.json', JSON.stringify(D), 'application/json');
+  $('#c-import').onclick = () => $('#fichier-sauvegarde').click();
+}
+$('#fichier-photo').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image(); const url = URL.createObjectURL(f);
+  img.onload = () => { const t = 320, cv = document.createElement('canvas'), s = Math.min(img.width, img.height); cv.width = cv.height = t; cv.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, t, t); D.cheval.photo = cv.toDataURL('image/jpeg', 0.82); URL.revokeObjectURL(url); sauver(); vueFiche(); };
+  img.src = url; e.target.value = '';
+};
+$('#fichier-sauvegarde').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader(); r.onload = () => { try { const x = JSON.parse(r.result); if (!x || !x.cheval) throw 0; confirmer('Remplacer les données actuelles par cette sauvegarde ?', () => { localStorage.setItem(CLE, JSON.stringify(x)); charger(); toast('Sauvegarde restaurée'); rendreCarnet(); }, 'Remplacer'); } catch (er) { toast('Ce fichier n\'est pas une sauvegarde Tagada.'); } };
+  r.readAsText(f); e.target.value = '';
+};
+function vueTravail() {
+  const jours = []; for (let i = 6; i >= 0; i--) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - i); jours.push(d); }
+  const parJour = jours.map(d => { const fin = d.getTime() + 86400000; const s = D.sorties.filter(x => { const t = new Date(x.debut).getTime(); return t >= d.getTime() && t < fin; }); const min = s.reduce((a, x) => a + (x.duree || 0) / 60, 0); const type = s.length ? s.sort((a, b) => b.duree - a.duree)[0].type : 'repos'; return { d, min, type }; });
+  const maxM = Math.max(30, ...parJour.map(j => j.min));
+  const cT = { balade: 'var(--foret)', jumping: 'var(--cuir)', concours: 'var(--laiton)', repos: 'var(--arret)' };
+  const R = D.reprise; let semaine = 0;
+  if (R.actif && R.debut) semaine = Math.min(R.semaines, Math.max(1, Math.floor(-joursAvant(R.debut) / 7) + 1));
+  const soins = D.soins.slice().sort((a, b) => a.date < b.date ? 1 : -1);
+  const hist = D.sorties.slice(-8).reverse();
+  $('#c-contenu').innerHTML = `<div class="section"><h2>Les 7 derniers jours</h2>
+    <div class="barres" style="grid-template-columns:repeat(7,minmax(0,1fr));height:92px">${parJour.map(j => `<div style="height:${j.min ? Math.max(8, j.min / maxM * 90) : 5}px;background:${cT[j.type]}" title="${Math.round(j.min)} min"></div>`).join('')}</div>
+    <div class="barres" style="grid-template-columns:repeat(7,minmax(0,1fr));height:auto;font-size:12px;text-align:center;color:#4f3b2d;margin-top:4px">${parJour.map(j => `<span>${j.d.toLocaleDateString('fr-BE', { weekday: 'short' }).replace('.', '')}<br>${j.min ? Math.round(j.min) + "'" : ''}</span>`).join('')}</div>
+    <div class="legende" style="margin-top:8px"><span><i style="background:var(--foret)"></i>Balade</span><span><i style="background:var(--arret)"></i>Repos</span></div></div>
+  <div class="section"><div style="background:#f4ede4;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+    <div style="display:flex;justify-content:space-between;align-items:center"><span class="titre" style="font-weight:600;font-size:16px">Programme de reprise</span>
+      <label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="r-actif" ${R.actif ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--cuir)">actif</label></div>
+    ${R.actif ? `<div style="display:grid;grid-template-columns:repeat(${R.semaines},minmax(0,1fr));gap:4px">${Array.from({ length: R.semaines }, (_, i) => `<div style="height:8px;border-radius:4px;background:${i + 1 < semaine ? 'var(--cuir)' : i + 1 === semaine ? 'var(--laiton)' : '#e0d3c4'}"></div>`).join('')}</div>
+    <div style="font-size:14px;font-weight:600">${R.debut ? 'Semaine ' + semaine + ' sur ' + R.semaines : 'Indique la date de début'}</div>
+    <div class="rang r2"><label class="champ">Début<input type="date" id="r-debut" value="${esc(R.debut)}"></label><label class="champ">Nombre de semaines<input id="r-sem" inputmode="numeric" value="${R.semaines}"></label></div>
+    <label class="champ">Consigne (du vétérinaire)<input id="r-cons" value="${esc(R.consigne)}" placeholder="ex. 30 min de pas, 10 min de trot léger"></label>` : '<div class="petit">Pour suivre la reprise après une blessure, semaine par semaine.</div>'}
+  </div></div>
+  <div class="section"><h2>Soins et rendez-vous</h2>
+    <div class="liste">${soins.length ? soins.map(s => `<div style="${s.date < aujourdHui() ? 'opacity:.6' : ''}"><span><b style="color:${s.date >= aujourdHui() ? '#a35d00' : 'inherit'}">${dateFr(s.date)}</b><br>${esc(s.type)}${s.note ? ' : ' + esc(s.note) : ''}</span><button class="suppr" data-sup="${s.id}" aria-label="Supprimer">×</button></div>`).join('') : '<div><span class="petit">Aucun soin noté pour l\'instant.</span></div>'}</div>
+    <button class="btn laiton" id="c-ajout" style="margin-top:10px">Ajouter un soin ou un rendez-vous</button></div>
+  ${hist.length ? `<div class="section"><h2>Dernières séances</h2><div class="liste">${hist.map(s => `<div><span>${dateFr(s.debut)} · ${s.type === 'balade' ? 'Balade' : s.type === 'concours' ? 'Concours' : 'Jumping'}<br><span class="petit">${s.type === 'balade' ? km(s.distance) + ' km · ' + duree(s.duree) + ' · ' + nb(s.kcal) + ' kcal' : duree(s.duree) + ' · ' + nb(s.points) + ' pts · ' + nb(s.sauts) + ' sauts'}</span></span><button class="suppr" data-supsortie="${s.id}" aria-label="Supprimer">×</button></div>`).join('')}</div></div>` : ''}`;
+  $('#r-actif').onchange = e => { R.actif = e.target.checked; if (R.actif && !R.debut) R.debut = aujourdHui(); sauver(); vueTravail(); };
+  if (R.actif) {
+    $('#r-debut').onchange = e => { R.debut = e.target.value; sauver(); vueTravail(); };
+    $('#r-sem').onchange = e => { const v = parseInt(e.target.value, 10); if (v >= 1 && v <= 52) R.semaines = v; sauver(); vueTravail(); };
+    $('#r-cons').onchange = e => { R.consigne = e.target.value; sauver(); };
+  }
+  $$('[data-sup]').forEach(b => b.onclick = () => confirmer('Supprimer ce soin ?', () => { D.soins = D.soins.filter(s => s.id !== b.dataset.sup); sauver(); vueTravail(); }, 'Supprimer'));
+  $$('[data-supsortie]').forEach(b => b.onclick = () => confirmer('Supprimer cette séance ?', () => { D.sorties = D.sorties.filter(s => s.id !== b.dataset.supsortie); D.concours = D.concours.filter(s => s.id !== b.dataset.supsortie); sauver(); vueTravail(); }, 'Supprimer'));
+  $('#c-ajout').onclick = () => fenetre(`<h2>Nouveau soin ou rendez-vous</h2>
+    <label class="champ">Type<select id="s-type">${TYPES_SOIN.map(t => `<option>${t}</option>`).join('')}</select></label>
+    <label class="champ">Date<input type="date" id="s-date" value="${aujourdHui()}"></label>
+    <label class="champ">Note<input id="s-note" placeholder="ex. ferrure complète"></label>
+    <div class="rang r2"><button class="btn contour" id="s-non">Annuler</button><button class="btn laiton" id="s-oui">Ajouter</button></div>`, b => {
+    $('#s-non', b).onclick = fermer;
+    $('#s-oui', b).onclick = () => { const date = $('#s-date', b).value; if (!date) { toast('Choisis une date.'); return; } D.soins.push({ id: id(), type: $('#s-type', b).value, date, note: $('#s-note', b).value.trim() }); sauver(); fermer(); vueTravail(); };
+  });
+}
+
+
+
+/* ---------- MODE POCHE ----------
+   Écran sombre mais visiblement actif ; touches bloquées. Sortie : appui de 3 s puis code à 4 chiffres.
+   Le SOS reste accessible sans code ; « code oublié » : appui de 10 s. */
+const MP = { el: null, minuterie: null, deplace: null, appui: null, saisie: '' };
+function entrerModePoche() {
+  const r = D.reglages;
+  if (!r.codePoche) { choisirCodePoche(() => entrerModePoche()); return; }
+  if (!r.pocheExplique) {
+    fenetre(`<h2>🌙 Mode poche</h2>
+      <p style="margin:0 0 8px">L'écran devient sombre et ne réagit plus aux frottements. Tagada continue d'enregistrer ta balade.</p>
+      <div class="alerte" style="margin-bottom:8px"><strong>Important :</strong> ne touche pas au bouton de verrouillage du téléphone pendant la balade, sinon l'enregistrement se met en pause.</div>
+      <p style="margin:0 0 12px">Pour revenir : <b>appuie 3 secondes</b> sur l'écran, puis tape ton code.</p>
+      <button class="btn laiton" id="mp-ok">J'ai compris</button>`, b => { $('#mp-ok', b).onclick = () => { r.pocheExplique = true; sauver(); fermer(); entrerModePoche(); }; });
+    return;
+  }
+  quitterModePoche();
+  const el = document.createElement('div'); el.id = 'mode-poche';
+  el.innerHTML = `<div id="mp-bloc"><div id="mp-etat"><i></i> Enregistrement en cours</div>
+      <div id="mp-chrono">0:00</div><div id="mp-km">0,0 km</div>
+      <div id="mp-msg">🔒 Ne verrouille pas ton téléphone.<br>Appuie 3 secondes sur l'écran pour revenir.</div></div>
+    <div id="mp-anneau"></div>`;
+  document.body.appendChild(el); MP.el = el;
+  const stop = e => { e.preventDefault(); e.stopPropagation(); };
+  ['click', 'touchmove', 'contextmenu', 'wheel'].forEach(t => el.addEventListener(t, stop, { passive: false }));
+  el.addEventListener('pointerdown', e => { stop(e); maintenir(e, 3000, () => clavierPoche()); }, { passive: false });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => el.addEventListener(t, lacher));
+  const maj = () => { if (!B.s || !MP.el) return; $('#mp-chrono').textContent = chrono(B.s.duree); $('#mp-km').textContent = km(B.s.distance) + ' km'; };
+  maj(); MP.minuterie = setInterval(maj, 500);
+  const bouger = () => { const b = $('#mp-bloc'); if (b) b.style.transform = `translate(${Math.round(Math.random() * 40 - 20)}px,${Math.round(Math.random() * 80 - 40)}px)`; };
+  MP.deplace = setInterval(bouger, 60000);
+  Ecran.garder(true);
+}
+function maintenir(e, ms, fini) {
+  lacher();
+  const a = $('#mp-anneau'); if (a) { a.style.left = e.clientX + 'px'; a.style.top = e.clientY + 'px'; a.style.transition = 'none'; a.style.opacity = '1'; a.style.setProperty('--p', '0'); requestAnimationFrame(() => { a.style.transition = `--p ${ms}ms linear`; a.style.setProperty('--p', '1'); }); }
+  MP.appui = setTimeout(() => { MP.appui = null; if (a) a.style.opacity = '0'; navigator.vibrate?.(60); fini(); }, ms);
+}
+function lacher() { if (MP.appui) { clearTimeout(MP.appui); MP.appui = null; } const a = $('#mp-anneau'); if (a) a.style.opacity = '0'; }
+function clavierPoche() {
+  if (!MP.el) return; MP.saisie = '';
+  const k = document.createElement('div'); k.id = 'mp-clavier';
+  k.innerHTML = `<div style="font-size:15px;color:#cbb9a6">Tape ton code</div><div id="mp-points"><i></i><i></i><i></i><i></i></div>
+    <div id="mp-touches">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map(n => n === '' ? '<span></span>' : `<button data-t="${n}">${n}</button>`).join('')}</div>
+    <button id="mp-sos" class="btn rouge" style="margin-top:14px">SOS</button>
+    <div style="display:flex;gap:10px;margin-top:10px"><button id="mp-annuler" class="btn contour" style="height:44px;font-size:15px">Retour</button><button id="mp-oubli" class="btn contour" style="height:44px;font-size:15px">Code oublié</button></div>`;
+  MP.el.appendChild(k);
+  const stop = e => e.stopPropagation();
+  k.addEventListener('pointerdown', stop); k.addEventListener('click', stop);
+  const ferme = () => { k.remove(); };
+  let attente = setTimeout(ferme, 20000);
+  $$('[data-t]', k).forEach(b => b.onclick = () => {
+    clearTimeout(attente); attente = setTimeout(ferme, 20000);
+    const t = b.dataset.t; if (t === '⌫') MP.saisie = MP.saisie.slice(0, -1); else if (MP.saisie.length < 4) MP.saisie += t;
+    $$('#mp-points i', k).forEach((p, i) => p.classList.toggle('plein', i < MP.saisie.length));
+    if (MP.saisie.length === 4) {
+      if (MP.saisie === D.reglages.codePoche) { clearTimeout(attente); quitterModePoche(); }
+      else { navigator.vibrate?.([80, 60, 80]); MP.saisie = ''; setTimeout(() => $$('#mp-points i', k).forEach(p => p.classList.remove('plein')), 250); }
+    }
+  });
+  $('#mp-annuler', k).onclick = () => { clearTimeout(attente); ferme(); };
+  $('#mp-sos', k).onclick = () => { clearTimeout(attente); quitterModePoche(); confirmer('Envoyer un SMS d\'alerte avec ta position ?', envoyerSOS, 'Envoyer'); };
+  const ob = $('#mp-oubli', k);
+  ob.onpointerdown = e => { e.stopPropagation(); clearTimeout(attente); ob.textContent = 'Garde le doigt… 10 s'; MP.oubli = setTimeout(() => { quitterModePoche(); toast('Tu peux choisir un nouveau code dans le Carnet.'); }, 10000); };
+  ob.onpointerup = ob.onpointerleave = () => { clearTimeout(MP.oubli); ob.textContent = 'Code oublié'; attente = setTimeout(ferme, 20000); };
+  ob.onclick = () => toast('Garde le doigt appuyé 10 secondes sur « Code oublié ».');
+}
+function quitterModePoche() {
+  clearInterval(MP.minuterie); clearInterval(MP.deplace); lacher(); clearTimeout(MP.oubli);
+  if (MP.el) { MP.el.remove(); MP.el = null; }
+}
+function choisirCodePoche(ensuite) {
+  fenetre(`<h2>Code du mode poche</h2><p style="margin:0 0 8px">Choisis 4 chiffres faciles à retenir. Ils serviront à sortir du mode poche.</p>
+    <label class="champ">Code (4 chiffres)<input id="cp-v" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></label>
+    <label class="champ">Encore une fois<input id="cp-v2" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></label>
+    <div class="rang r2" style="margin-top:10px"><button class="btn contour" id="cp-non">Annuler</button><button class="btn laiton" id="cp-oui">Valider</button></div>`, b => {
+    $('#cp-non', b).onclick = fermer;
+    $('#cp-oui', b).onclick = () => {
+      const a = $('#cp-v', b).value.trim(), c = $('#cp-v2', b).value.trim();
+      if (!/^\d{4}$/.test(a)) { toast('Le code doit avoir 4 chiffres.'); return; }
+      if (a !== c) { toast('Les deux codes ne sont pas pareils.'); return; }
+      D.reglages.codePoche = a; sauver(); fermer(); toast('Code enregistré'); ensuite && ensuite();
+    };
+  });
+}
+
+/* ---------- FORUM en direct (Firebase) ---------- */
+const FIREBASE = {
+  apiKey: 'AIzaSyC5ChNZGhZ3aqP3YBlxgFyCdr6Q8mMpWoM',
+  authDomain: 'tagada-e9e52.firebaseapp.com',
+  projectId: 'tagada-e9e52',
+  storageBucket: 'tagada-e9e52.firebasestorage.app',
+  messagingSenderId: '572056179426',
+  appId: '1:572056179426:web:a44566c34d1b983f3844bb'
+};
+const F = { pret: null, auth: null, db: null, uid: null, ecoute: null, messages: [], dernierEnvoi: 0, etat: '', limite: 30, plein: false };
+function forumD() { D.forum = Object.assign({ pseudo: '', accepte: false, masques: [] }, D.forum || {}); return D.forum; }
+function forumDemarrer() {
+  if (F.pret) return F.pret;
+  const fb = window.TagadaFirebase;
+  if (!fb) return Promise.reject(new Error('module'));
+  F.pret = new Promise((ok, ko) => {
+    try {
+      const app = fb.initializeApp(FIREBASE);
+      F.auth = fb.initializeAuth(app, { persistence: [fb.indexedDBLocalPersistence, fb.browserLocalPersistence] });
+      F.db = fb.initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+      let fini = false;
+      fb.onAuthStateChanged(F.auth, u => {
+        if (u) { F.uid = u.uid; if (!fini) { fini = true; ok(); } }
+        else fb.signInAnonymously(F.auth).catch(e => { if (!fini) { fini = true; F.pret = null; ko(e); } });
+      });
+    } catch (e) { F.pret = null; ko(e); }
+  });
+  return F.pret;
+}
+function heureMsg(m) {
+  if (!m.cree) return 'à l\'instant';
+  const d = m.cree.toDate ? m.cree.toDate() : new Date(m.cree);
+  const auj = new Date(); const memeJour = d.toDateString() === auj.toDateString();
+  return (memeJour ? '' : d.toLocaleDateString('fr-BE', { day: 'numeric', month: 'short' }) + ' · ') + d.toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' });
+}
+function rendreForum() {
+  const fo = forumD(), el = $('#ecran-forum');
+  el.innerHTML = `<div class="entete bandeau" style="flex:none;--photo:url(img/entete-forum.jpg)"><div class="titre" style="font-weight:800;font-size:22px;color:var(--or)">Forum des cavaliers</div>
+    <div class="sur" id="fo-etat">En direct · entre cavaliers</div></div>
+    <div id="fo-corps" style="flex:1;overflow-y:auto;padding:12px 16px"></div>
+    <div id="fo-bas" style="flex:none"></div>`;
+  if (!fo.pseudo || !fo.accepte) { forumAccueil(); return; }
+  forumSalon();
+}
+function forumAccueil() {
+  const fo = forumD();
+  $('#fo-corps').innerHTML = `<div style="display:flex;flex-direction:column;gap:12px">
+    <p style="margin:0">Discute en direct avec les autres cavaliers qui utilisent Tagada : balades, chemins, soins, bons conseils.</p>
+    <label class="champ">Ton pseudo (2 à 24 lettres)<input id="fo-pseudo" maxlength="24" value="${esc(fo.pseudo)}" placeholder="ex. Cavalier de Cerfontaine" autocomplete="off"></label>
+    <div class="carte-blanche" style="font-size:14px;display:flex;flex-direction:column;gap:6px">
+      <b>Les règles du forum</b>
+      <span>• Respecte les autres : pas d'insultes ni de moqueries.</span>
+      <span>• Pas de publicité ni d'arnaque.</span>
+      <span>• Ne donne pas ton adresse, ton téléphone ni ceux d'autres personnes.</span>
+      <span>• Les messages sont publics : tout le monde peut les lire.</span>
+      <span>• Un message qui ne respecte pas les règles peut être signalé et effacé.</span>
+    </div>
+    <div class="petit">Ton pseudo et tes messages sont enregistrés sur un serveur Google Firebase en Belgique. Aucun nom réel ni numéro n'est demandé. Tu peux effacer tes propres messages à tout moment.</div>
+    <label style="display:flex;gap:10px;align-items:center;font-size:15px"><input type="checkbox" id="fo-ok" ${fo.accepte ? 'checked' : ''} style="width:24px;height:24px;accent-color:var(--cuir);flex:none">J'ai lu et j'accepte les règles</label>
+    <button class="btn cuir" id="fo-entrer">Entrer dans le forum</button></div>`;
+  $('#fo-entrer').onclick = () => {
+    const p = $('#fo-pseudo').value.replace(/\s+/g, ' ').trim();
+    if (p.length < 2 || p.length > 24) { toast('Choisis un pseudo de 2 à 24 lettres.'); return; }
+    if (!$('#fo-ok').checked) { toast('Coche la case pour accepter les règles.'); return; }
+    fo.pseudo = p; fo.accepte = true; sauver(); rendreForum();
+  };
+}
+function forumSalon() {
+  const fo = forumD();
+  $('#fo-bas').innerHTML = `<div style="display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--ligne);background:#fff">
+    <textarea id="fo-texte" maxlength="500" rows="1" placeholder="Écris ton message…" style="flex:1;min-height:44px;max-height:120px;resize:none;border:1px solid #d9cbbb;border-radius:12px;padding:10px 12px;font:inherit;font-size:16px"></textarea>
+    <button class="btn laiton" id="fo-envoyer" style="width:auto;height:44px">Envoyer</button></div>
+    <div class="petit" style="padding:0 14px 6px;background:#fff">Tu écris en tant que <b>${esc(fo.pseudo)}</b> · <a href="#" id="fo-changer" style="text-decoration:underline">changer</a></div>`;
+  const ta = $('#fo-texte');
+  ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
+  $('#fo-envoyer').onclick = forumEnvoyer;
+  $('#fo-changer').onclick = e => { e.preventDefault(); fo.accepte = false; sauver(); forumArreter(); rendreForum(); };
+  forumListe();
+  if (!navigator.onLine) { forumEtat('Pas de connexion internet'); }
+  forumEcouter();
+}
+function forumEcouter() {
+  forumDemarrer().then(() => {
+    if (ecranActif !== 'forum' || F.ecoute || document.hidden) return;
+    const fb = window.TagadaFirebase;
+    const q = fb.query(fb.collection(F.db, 'messages'), fb.orderBy('cree', 'desc'), fb.limit(F.limite));
+    forumEtat('Connexion…');
+    F.ecoute = fb.onSnapshot(q, snap => {
+      F.plein = snap.docs.length >= F.limite;
+      F.messages = snap.docs.map(d => Object.assign({ id: d.id }, d.data({ serverTimestamps: 'estimate' }))).reverse();
+      forumEtat(snap.metadata.fromCache && !navigator.onLine ? 'Hors ligne · derniers messages connus' : 'En direct · ' + F.messages.length + ' message' + (F.messages.length > 1 ? 's' : ''));
+      forumListe();
+    }, () => forumEtat('Connexion impossible pour l\'instant'));
+  }).catch(() => forumEtat(navigator.onLine ? 'Connexion au forum impossible' : 'Pas de connexion internet'));
+}
+function forumEtat(t) { const e = $('#fo-etat'); if (e) e.textContent = t; }
+function forumListe() {
+  const corps = $('#fo-corps'); if (!corps || !$('#fo-texte')) return;
+  const fo = forumD();
+  const bas = corps.scrollHeight - corps.scrollTop - corps.clientHeight < 80;
+  const vis = F.messages.filter(m => !fo.masques.includes(m.id));
+  const plus = F.plein && F.limite < 300 ? '<div style="text-align:center;margin-bottom:10px"><button id="fo-plus" class="puce" style="border:0">Voir les messages plus anciens</button></div>' : '';
+  corps.innerHTML = vis.length ? plus + vis.map(m => {
+    const moi = m.uid === F.uid;
+    return `<div style="display:flex;flex-direction:column;align-items:${moi ? 'flex-end' : 'flex-start'};margin-bottom:10px">
+      <div class="petit" style="margin:0 6px 2px"><b style="color:var(--cuir)">${esc(m.pseudo)}</b> · ${heureMsg(m)}</div>
+      <div style="max-width:85%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;${moi ? 'background:var(--cuir);color:#fff;border-bottom-right-radius:4px' : 'background:var(--sable);border-bottom-left-radius:4px'}">${esc(m.texte)}</div>
+      <button data-fo="${moi ? 'eff' : 'sig'}" data-id="${esc(m.id)}" style="background:none;border:0;font-size:12px;color:var(--doux);padding:4px 6px">${moi ? 'Effacer' : 'Signaler'}</button></div>`;
+  }).join('') : `<div class="petit" style="text-align:center;margin-top:40px">${F.ecoute ? 'Aucun message pour l\'instant. Lance la discussion !' : 'Chargement des messages…'}</div>`;
+  const bp = $('#fo-plus', corps); if (bp) bp.onclick = () => { F.limite += 30; const h = corps.scrollHeight; if (F.ecoute) { F.ecoute(); F.ecoute = null; } F.garder = h; forumEcouter(); };
+  $$('[data-fo]', corps).forEach(b => b.onclick = () => b.dataset.fo === 'eff' ? forumEffacer(b.dataset.id) : forumSignaler(b.dataset.id));
+  if (F.garder) { corps.scrollTop = corps.scrollHeight - F.garder; F.garder = 0; }
+  else if (bas || !F.vu) { corps.scrollTop = corps.scrollHeight; F.vu = F.messages.length > 0; }
+}
+function forumEnvoyer() {
+  const fo = forumD(), ta = $('#fo-texte'), texte = ta.value.trim();
+  if (!texte) return;
+  if (texte.length > 500) { toast('Message trop long (500 caractères au maximum).'); return; }
+  if (Date.now() - F.dernierEnvoi < 5000) { toast('Attends quelques secondes avant le message suivant.'); return; }
+  if (!F.uid) { toast(navigator.onLine ? 'Connexion au forum en cours, réessaie.' : 'Pas de connexion internet.'); return; }
+  const fb = window.TagadaFirebase;
+  F.dernierEnvoi = Date.now(); ta.value = ''; ta.style.height = 'auto';
+  fb.addDoc(fb.collection(F.db, 'messages'), { pseudo: fo.pseudo, texte, uid: F.uid, cree: fb.serverTimestamp() })
+    .catch(() => { ta.value = texte; toast('Le message n\'a pas pu être envoyé.'); });
+}
+function forumEffacer(mid) {
+  confirmer('Effacer ton message pour tout le monde ?', () => {
+    const fb = window.TagadaFirebase;
+    fb.deleteDoc(fb.doc(F.db, 'messages', mid)).then(() => toast('Message effacé.')).catch(() => toast('Impossible d\'effacer pour l\'instant.'));
+  }, 'Effacer');
+}
+function forumSignaler(mid) {
+  confirmer('Signaler ce message ? Il sera caché sur ton téléphone et vérifié par l\'administrateur.', () => {
+    const fo = forumD(), fb = window.TagadaFirebase;
+    fo.masques.push(mid); if (fo.masques.length > 300) fo.masques = fo.masques.slice(-300); sauver(); forumListe();
+    fb.addDoc(fb.collection(F.db, 'signalements'), { message: mid, uid: F.uid, cree: fb.serverTimestamp() })
+      .then(() => toast('Merci, le message est signalé.')).catch(() => toast('Message caché. Le signalement n\'a pas pu être envoyé.'));
+  }, 'Signaler');
+}
+function forumArreter() { if (F.ecoute) { F.ecoute(); F.ecoute = null; } F.vu = false; F.limite = 30; }
+/* Économie : on coupe le direct quand Tagada passe en arrière-plan, on le relance au retour. */
+document.addEventListener('visibilitychange', () => {
+  if (ecranActif !== 'forum') return;
+  if (document.hidden) { if (F.ecoute) { F.ecoute(); F.ecoute = null; } }
+  else if (!F.ecoute && $('#fo-texte')) forumEcouter();
+});
+
+
+/* ---------- PARCOURS PARTAGÉS entre tous les cavaliers (Firebase) ---------- */
+const PC = { liste: null, charge: false, erreur: '', ici: null };
+function rognerDepart(tr, m = 200) {
+  const total = longueur(tr); if (total < 1000 || tr.length < 6) return tr.slice();
+  let d = 0, a = 0; while (a < tr.length - 1 && d < m) { d += distanceGPS(tr[a], tr[a + 1]); a++; }
+  let e = 0, z = tr.length - 1; while (z > a && e < m) { e += distanceGPS(tr[z - 1], tr[z]); z--; }
+  return z - a >= 2 ? tr.slice(a, z + 1) : tr.slice();
+}
+function coder(tr) { return tr.map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5)).join(';'); }
+function decoder(t) { return String(t || '').split(';').map(x => x.split(',').map(Number)).filter(p => p.length === 2 && isFinite(p[0]) && isFinite(p[1])); }
+function demanderPseudo(ensuite) {
+  fenetre(`<h2>Ton pseudo</h2><p style="margin:0 0 8px">Il sera affiché avec tes parcours partagés et dans le forum.</p>
+    <label class="champ">Pseudo (2 à 24 lettres)<input id="ps-v" maxlength="24" placeholder="ex. Cavalier de Cerfontaine"></label>
+    <div class="rang r2" style="margin-top:10px"><button class="btn contour" id="ps-non">Annuler</button><button class="btn laiton" id="ps-oui">Valider</button></div>`, b => {
+    $('#ps-non', b).onclick = fermer;
+    $('#ps-oui', b).onclick = () => { const v = $('#ps-v', b).value.replace(/\s+/g, ' ').trim(); if (v.length < 2) { toast('Choisis un pseudo de 2 lettres au moins.'); return; } forumD().pseudo = v; sauver(); fermer(); ensuite(); };
+  });
+}
+function publierParcours(it) {
+  const fo = forumD(); if (!fo.pseudo) { demanderPseudo(() => publierParcours(it)); return; }
+  const tr = simplifier(rognerDepart(it.trace), 12).slice(0, 2500);
+  if (tr.length < 2) { toast('Parcours trop court pour être partagé.'); return; }
+  let la = 0, lo = 0; tr.forEach(p => { la += p[0]; lo += p[1]; });
+  forumDemarrer().then(() => {
+    const fb = window.TagadaFirebase;
+    return fb.addDoc(fb.collection(F.db, 'parcours'), { nom: (it.nom || 'Parcours').slice(0, 60), note: (it.note || '').slice(0, 200), auteur: fo.pseudo, uid: F.uid, cree: fb.serverTimestamp(), distance: Math.round(longueur(tr)), lat: +(la / tr.length).toFixed(4), lon: +(lo / tr.length).toFixed(4), pts: coder(tr) });
+  }).then(ref => { it.publie = ref.id; sauver(); PC.liste = null; toast('Parcours enregistré et partagé avec tous les cavaliers'); if (ecranActif === 'parcours') rendreParcours(); })
+    .catch(() => { sauver(); toast(navigator.onLine ? 'Enregistré. Le partage a échoué : réessaie depuis « ⋯ ».' : 'Enregistré. Pas de réseau : partage-le plus tard depuis « ⋯ ».'); if (ecranActif === 'parcours') rendreParcours(); });
+}
+function retirerParcours(docId, ensuite) {
+  confirmer('Retirer ce parcours du partage ? Les cavaliers qui l\'ont déjà ajouté le gardent.', () => {
+    forumDemarrer().then(() => { const fb = window.TagadaFirebase; return fb.deleteDoc(fb.doc(F.db, 'parcours', docId)); })
+      .then(() => { PC.liste = null; toast('Parcours retiré du partage.'); ensuite && ensuite(); })
+      .catch(() => toast('Impossible pour l\'instant. Vérifie ta connexion.'));
+  }, 'Retirer');
+}
+function chargerCommunaute(force) {
+  if (PC.charge || (PC.liste && !force)) return;
+  PC.charge = true; PC.erreur = '';
+  try { navigator.geolocation.getCurrentPosition(p => { PC.ici = [p.coords.latitude, p.coords.longitude]; if (ecranActif === 'parcours' && P.onglet === 'tous') rendreCommunaute(); }, () => {}, { enableHighAccuracy: false, maximumAge: 600000, timeout: 15000 }); } catch (e) {}
+  forumDemarrer().then(() => {
+    const fb = window.TagadaFirebase;
+    return fb.getDocs(fb.query(fb.collection(F.db, 'parcours'), fb.orderBy('cree', 'desc'), fb.limit(100)));
+  }).then(snap => { PC.liste = snap.docs.map(d => Object.assign({ id: d.id }, d.data({ serverTimestamps: 'estimate' }))); })
+    .catch(() => { PC.erreur = navigator.onLine ? 'Impossible de charger les parcours pour l\'instant.' : 'Pas de connexion internet. Tes parcours déjà ajoutés restent dans « Mes parcours ».'; })
+    .then(() => { PC.charge = false; majCoucheMembres(); if (ecranActif === 'parcours' && P.onglet === 'tous') rendreCommunaute(); });
+}
+function rendreCommunaute() {
+  const el = $('#ecran-parcours'), fo = forumD();
+  chargerCommunaute();
+  let liste = (PC.liste || []).filter(x => !fo.masques.includes('p:' + x.id));
+  if (PC.ici) liste = liste.map(x => Object.assign({ loin: distanceGPS(PC.ici, [x.lat, x.lon]) }, x)).sort((a, b) => a.loin - b.loin);
+  const deja = idd => D.itineraires.find(x => x.source === idd || x.publie === idd);
+  el.innerHTML = `${ongletsParcours('tous')}
+    <div class="section" style="display:flex;flex-direction:column;gap:12px">
+      <div class="petit">En Wallonie, à cheval : chemins et routes oui, sentiers de moins d'1 m non. Respecte les panneaux rouges de chasse.</div>
+      ${PC.erreur ? `<div class="alerte">${esc(PC.erreur)}</div>` : ''}
+      ${!PC.liste && !PC.erreur ? '<p class="petit" style="text-align:center;margin:30px 0">Chargement des parcours…</p>' : ''}
+      ${PC.liste && !liste.length ? '<p style="margin:0">Aucun itinéraire partagé par les membres pour l\'instant. Enregistre ta prochaine balade : elle sera la première !</p>' : ''}
+      ${liste.map(x => { const a = deja(x.id), moi = x.uid === F.uid; return `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
+        <div><div class="titre" style="font-weight:800;font-size:18px">${esc(x.nom)}</div>
+        <div class="petit">Itinéraire de ${moi ? 'toi' : esc(x.auteur || 'un membre')} · ${km(x.distance)} km${x.loin != null ? ' · à ' + km(x.loin) + ' km de toi' : ''}</div>
+        ${x.note ? `<div style="font-size:14px;color:#4f3b2d;margin-top:4px">${esc(x.note)}</div>` : ''}</div>
+        <div class="rang" style="grid-template-columns:1fr 52px">
+          ${a ? `<button class="btn foret" data-csuivre="${esc(x.id)}" style="height:44px;font-size:15px">Suivre</button>` : `<button class="btn laiton" data-cajout="${esc(x.id)}" style="height:44px;font-size:15px">Ajouter à mes parcours</button>`}
+          <button class="btn contour" data-cplus="${esc(x.id)}" style="height:44px;font-size:18px;padding:0" aria-label="Plus d'options">⋯</button></div>
+      </div>`; }).join('')}
+      ${PC.liste ? '<button class="btn contour" id="c-maj">Actualiser la liste</button>' : ''}
+    </div>`;
+  lierOnglets(el);
+  const t = idd => (PC.liste || []).find(x => x.id === idd);
+  const cm = $('#c-maj'); if (cm) cm.onclick = () => { PC.liste = null; chargerCommunaute(true); rendreCommunaute(); };
+  $$('[data-cajout]', el).forEach(b => b.onclick = () => {
+    const x = t(b.dataset.cajout), tr = decoder(x.pts); if (tr.length < 2) { toast('Ce parcours est illisible.'); return; }
+    D.itineraires.push({ id: id(), nom: x.nom, note: x.note || '', date: aujourdHui(), distance: Math.round(longueur(tr)), trace: tr, recu: true, auteur: x.auteur, source: x.id });
+    sauver(); toast('Ajouté à « Mes parcours ». Il marche aussi sans réseau.'); rendreCommunaute();
+  });
+  $$('[data-csuivre]', el).forEach(b => b.onclick = () => suivreParcours(deja(b.dataset.csuivre)));
+  $$('[data-cplus]', el).forEach(b => b.onclick = () => {
+    const x = t(b.dataset.cplus), moi = x.uid === F.uid;
+    fenetre(`<h2>${esc(x.nom)}</h2><p class="petit" style="margin:0 0 10px">Partagé par ${esc(x.auteur)}</p>
+      ${moi ? '<button class="btn rouge" id="c-ret">Retirer mon parcours du partage</button>' : '<button class="btn contour" id="c-sig">Signaler ce parcours</button>'}
+      <button class="btn contour" id="c-fer" style="margin-top:10px">Fermer</button>`, f => {
+      $('#c-fer', f).onclick = fermer;
+      const r = $('#c-ret', f); if (r) r.onclick = () => { fermer(); retirerParcours(x.id, () => { const m = D.itineraires.find(i => i.publie === x.id); if (m) { delete m.publie; sauver(); } rendreCommunaute(); }); };
+      const sg = $('#c-sig', f); if (sg) sg.onclick = () => { fermer(); confirmer('Signaler ce parcours (chemin interdit, propriété privée, contenu déplacé) ? Il sera caché sur ton téléphone.', () => {
+        const fo = forumD(), fb = window.TagadaFirebase; fo.masques.push('p:' + x.id); sauver(); rendreCommunaute();
+        fb.addDoc(fb.collection(F.db, 'signalements'), { message: 'parcours:' + x.id, uid: F.uid, cree: fb.serverTimestamp() }).then(() => toast('Merci, le parcours est signalé.')).catch(() => toast('Parcours caché.'));
+      }, 'Signaler'); };
+    });
+  });
+}
+
+/* Couleurs sur la carte : pistes officielles en violet, itinéraires des membres en orange Tagada. */
+const COULEUR_MEMBRES = '#e06a1f';
+function majCoucheMembres() {
+  if (!B.membres || !PC.liste) return;
+  B.membres.clearLayers();
+  const fo = forumD();
+  PC.liste.filter(x => !fo.masques.includes('p:' + x.id)).forEach(x => {
+    const tr = decoder(x.pts); if (tr.length < 2) return;
+    L.polyline(tr, { color: COULEUR_MEMBRES, weight: 5, opacity: 0.8 })
+      .bindPopup(`<strong>${esc(x.nom)}</strong><br>Itinéraire de ${esc(x.uid === F.uid ? 'toi' : (x.auteur || 'un membre'))} · ${km(x.distance)} km<br><span style="font-size:12px">Pour le suivre : onglet Parcours › Itinéraires des membres</span>`)
+      .addTo(B.membres);
+  });
+}
+
+/* ---------- PISTES OFFICIELLES : itinéraires équestres balisés d'OpenStreetMap ---------- */
+const PO = { liste: null, charge: false, erreur: '', centre: null };
+function couleurBalise(osmc) {
+  const c = (osmc || '').split(':')[0];
+  return { green: '#2e9e44', red: '#d23b3b', blue: '#2f6fd1', yellow: '#e6c200', white: '#ffffff', black: '#222', orange: '#e67e22', purple: '#7b3fbf', brown: '#8b5a2b' }[c] || '#7b3fbf';
+}
+/* Les pistes arrivent en morceaux : on les remet bout à bout pour pouvoir les suivre comme un GPS. */
+function assemblerMorceaux(morceaux) {
+  const reste = morceaux.filter(m => m.length > 1).map(m => m.slice());
+  if (!reste.length) return [];
+  reste.sort((a, b) => b.length - a.length);
+  let chaine = reste.shift();
+  while (reste.length) {
+    let best = Infinity, bi = 0, mode = 0;
+    const deb = chaine[0], fin = chaine[chaine.length - 1];
+    reste.forEach((m, i) => {
+      const a = m[0], z = m[m.length - 1];
+      [[distanceGPS(fin, a), 0], [distanceGPS(fin, z), 1], [distanceGPS(deb, z), 2], [distanceGPS(deb, a), 3]].forEach(([d, k]) => { if (d < best) { best = d; bi = i; mode = k; } });
+    });
+    const m = reste.splice(bi, 1)[0];
+    if (mode === 0) chaine = chaine.concat(m.slice(1));
+    else if (mode === 1) chaine = chaine.concat(m.reverse().slice(1));
+    else if (mode === 2) chaine = m.slice(0, -1).concat(chaine);
+    else chaine = m.reverse().slice(0, -1).concat(chaine);
+  }
+  return chaine;
+}
+function chargerPistes(force) {
+  if (PO.charge || (PO.liste && !force)) return;
+  PO.charge = true; PO.erreur = '';
+  const chercher = c => {
+    PO.centre = c;
+    const bbox = [c[0] - 0.15, c[1] - 0.22, c[0] + 0.15, c[1] + 0.22].map(v => v.toFixed(4)).join(',');
+    const q = '[out:json][timeout:25];relation["route"="horse"](' + bbox + ');out geom;';
+    return fetch('https://overpass-api.de/api/interpreter', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) })
+      .then(r => { if (!r.ok) throw new Error('overpass'); return r.json(); })
+      .then(j => {
+        PO.liste = (j.elements || []).map(rel => {
+          const t = rel.tags || {};
+          const morceaux = (rel.members || []).filter(m => m.type === 'way' && m.geometry && m.geometry.length > 1).map(m => m.geometry.map(g => [g.lat, g.lon]));
+          const trace = simplifier(assemblerMorceaux(morceaux));
+          if (trace.length < 2) return null;
+          let loin = Infinity; for (let i = 0; i < trace.length; i += 5) loin = Math.min(loin, distanceGPS(c, trace[i]));
+          return { id: 'osm-' + rel.id, nom: t.name || t.ref || 'Piste balisée sans nom', note: t.description || '', couleur: couleurBalise(t['osmc:symbol']), trace, distance: Math.round(longueur(trace)), loin };
+        }).filter(Boolean).sort((a, b) => a.loin - b.loin);
+      });
+  };
+  const fini = () => { PO.charge = false; if (ecranActif === 'parcours' && P.onglet === 'officiel') rendrePistes(); };
+  const parDefaut = () => (B.carte ? [B.carte.getCenter().lat, B.carte.getCenter().lng] : [50.15, 4.43]);
+  new Promise(ok => {
+    try { navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude, p.coords.longitude]), () => ok(parDefaut()), { enableHighAccuracy: false, maximumAge: 600000, timeout: 10000 }); }
+    catch (e) { ok(parDefaut()); }
+  }).then(chercher)
+    .catch(() => { PO.erreur = navigator.onLine ? 'Impossible de charger les pistes pour l\'instant. Réessaie dans un moment.' : 'Pas de connexion internet. Les pistes déjà ajoutées restent dans « Mes parcours ».'; })
+    .then(fini);
+}
+function rendrePistes() {
+  const el = $('#ecran-parcours');
+  chargerPistes();
+  const deja = idd => D.itineraires.find(x => x.source === idd);
+  const liste = PO.liste || [];
+  el.innerHTML = `${ongletsParcours('officiel')}
+    <div class="section" style="display:flex;flex-direction:column;gap:12px">
+      <div class="petit">Pistes balisées autour de toi (environ 15 km), reprises d'OpenStreetMap. Sur le terrain, suis le balisage de la couleur indiquée.</div>
+      ${PO.erreur ? `<div class="alerte">${esc(PO.erreur)}</div>` : ''}
+      ${PO.charge ? '<p class="petit" style="text-align:center;margin:30px 0">Recherche des pistes balisées…</p>' : ''}
+      ${PO.liste && !liste.length ? '<p style="margin:0">Aucune piste balisée trouvée autour de toi. Les itinéraires des membres sont dans l\'autre onglet.</p>' : ''}
+      ${PO.charge ? '' : liste.map(x => { const a = deja(x.id); return `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;gap:10px;align-items:center"><span style="flex:none;width:18px;height:18px;border-radius:50%;background:${x.couleur};border:3px solid #7b3fbf"></span>
+        <div class="titre" style="font-weight:800;font-size:18px">${esc(x.nom)}</div></div>
+        <div class="petit">Piste officielle · ${km(x.distance)} km${isFinite(x.loin) ? ' · à ' + km(x.loin) + ' km de toi' : ''}</div>
+        <div class="rang r2">
+          <button class="btn foret" data-osuivre="${esc(x.id)}" style="height:44px;font-size:15px">Suivre</button>
+          ${a ? '<button class="btn contour" disabled style="height:44px;font-size:15px">Dans mes parcours ✓</button>' : `<button class="btn laiton" data-oajout="${esc(x.id)}" style="height:44px;font-size:15px">Ajouter à mes parcours</button>`}</div>
+      </div>`; }).join('')}
+      ${PO.liste || PO.erreur ? '<button class="btn contour" id="o-maj">Actualiser autour de moi</button>' : ''}
+      <p class="petit" style="margin:0">Seules les pistes inscrites dans OpenStreetMap apparaissent ici. Pistes : © OpenStreetMap.</p>
+    </div>`;
+  lierOnglets(el);
+  const t = idd => liste.find(x => x.id === idd);
+  const om = $('#o-maj'); if (om) om.onclick = () => { PO.liste = null; chargerPistes(true); rendrePistes(); };
+  $$('[data-oajout]', el).forEach(b => b.onclick = () => {
+    const x = t(b.dataset.oajout);
+    D.itineraires.push({ id: id(), nom: x.nom, note: 'Piste officielle balisée', date: aujourdHui(), distance: x.distance, trace: x.trace, recu: true, source: x.id });
+    sauver(); toast('Ajoutée à « Mes parcours ». Elle marche aussi sans réseau.'); rendrePistes();
+  });
+  $$('[data-osuivre]', el).forEach(b => b.onclick = () => { const x = t(b.dataset.osuivre); suivreParcours(deja(x.id) || { id: x.id, nom: x.nom, trace: x.trace, distance: x.distance }); });
+}
+
+/* ---------- Version site internet ---------- */
+if (!natif) {
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.storage?.persist?.().catch(() => {});
+}
+/* ---------- Démarrage ---------- */
+charger();
+aller('ecurie');
+/* Vidéo du cheval à l'accueil : immobile si le téléphone demande moins d'animations. */
+{ const v = $('#video-cheval'), mq = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)');
+  const regler = () => { if (!v) return; if (mq && mq.matches) v.pause(); else { const p = v.play(); if (p && p.catch) p.catch(() => {}); } };
+  regler(); if (mq && mq.addEventListener) mq.addEventListener('change', regler);
+  document.addEventListener('visibilitychange', () => { if (!v) return; if (document.hidden) v.pause(); else regler(); }); }
+window.criniere = {
+  donnees: () => D, aller,
+  retour() { if ($('#fenetre').classList.contains('ouvert')) { fermer(); return true; } if (ecranActif !== 'ecurie') { aller('ecurie'); return true; } return false; }
+};
+})();

@@ -321,7 +321,7 @@ function rendreBalade() {
     el.innerHTML = `<div style="position:relative"><div id="carte"></div>
       <button id="recentrer" aria-label="Me recentrer" style="position:absolute;left:12px;bottom:34px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4a2e1c" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></div>
       <div id="balade-panneau"></div>`;
-    $('#recentrer').onclick = () => { B.suivre = true; const ll = B.point.getLatLng(); if (ll.lat && B.carte.hasLayer(B.point)) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); else localiser(true); };
+    $('#recentrer').onclick = () => { B.suivre = true; const ll = B.point.getLatLng(); if (ll.lat && B.carte.hasLayer(B.point)) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); /* hors balade : on redemande toujours la position, avec un message qui donne la précision */ if (B.watch == null) localiser(true); else toast('Position GPS : ±' + Math.round(B.precision || 0) + ' m'); };
     setTimeout(initCarte, 30);
   } else if (B.carte) setTimeout(() => B.carte.invalidateSize(), 30);
   panneauBalade();

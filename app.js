@@ -332,7 +332,7 @@ function rendreBalade() {
   if (!$('#carte', el)) {
     el.innerHTML = `<div style="position:relative"><div id="carte"></div>
       <button id="recentrer" aria-label="Me recentrer" style="position:absolute;left:12px;bottom:34px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4a2e1c" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></div>
-      <button id="b-repere" aria-label="Ajouter un point utile" style="position:absolute;left:12px;bottom:90px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);font-size:22px">📍</button></div>
+      <button id="b-repere" aria-label="Ajouter un point utile" style="position:absolute;left:12px;top:12px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);font-size:22px">📍</button></div>
       <div id="balade-panneau"></div>`;
     $('#b-repere').onclick = ajouterRepere;
     $('#recentrer').onclick = () => { B.suivre = true; const ll = B.point.getLatLng(); if (ll.lat && B.carte.hasLayer(B.point)) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); /* hors balade : on redemande toujours la position, avec un message qui donne la précision */ if (B.watch == null) localiser(true); else toast('Position GPS : ±' + Math.round(B.precision || 0) + ' m'); };
@@ -653,6 +653,7 @@ function calculerCumul() {
 function suivreParcours(it) {
   if (!it) return;
   demanderBoussole();
+  effacerApproche();
   P.guide = it; P.hors = 0; P.alerte = false; P.arrive = false; P.rejoint = false; P.sensOk = false; P.angle = null;
   calculerCumul();
   aller('balade'); afficherGuide();
@@ -670,7 +671,79 @@ function redessinerGuide() {
   if (P.couche) P.couche.setLatLngs(P.guide.trace);
   if (P.depart) P.depart.setLatLng(P.guide.trace[0]);
 }
-function arreterGuide() { P.guide = null; P.rejoint = false; P.sensOk = false; P.cible = null; if (P.couche) P.couche.remove(); if (P.depart) P.depart.remove(); P.couche = P.depart = null; panneauBalade(); }
+function arreterGuide() { effacerApproche(); P.guide = null; P.rejoint = false; P.sensOk = false; P.cible = null; if (P.couche) P.couche.remove(); if (P.depart) P.depart.remove(); P.couche = P.depart = null; panneauBalade(); }
+
+/* ---------- ITINÉRAIRE POUR REJOINDRE LE PARCOURS (par les chemins, avec les virages) ----------
+   Calcul gratuit par le service OSRM d'OpenStreetMap (profil marche). */
+function projeter(ll, tr, cumul) {
+  const k = Math.cos(ll[0] * Math.PI / 180) * 111320, m = 110540;
+  const xy = p => [(p[1] - ll[1]) * k, (p[0] - ll[0]) * m];
+  let best = Infinity, bi = 0, bt = 0;
+  for (let i = 0; i < tr.length - 1; i++) {
+    const a = xy(tr[i]), b = xy(tr[i + 1]), dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+    let t = L2 ? -(a[0] * dx + a[1] * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(a[0] + t * dx, a[1] + t * dy);
+    if (d < best) { best = d; bi = i; bt = t; }
+  }
+  return { ecart: best, s: cumul[bi] + bt * (cumul[bi + 1] - cumul[bi]) };
+}
+function pointA(tr, cumul, s) {
+  for (let i = 1; i < tr.length; i++) if (cumul[i] >= s) {
+    const seg = cumul[i] - cumul[i - 1] || 1, t = (s - cumul[i - 1]) / seg;
+    return [tr[i - 1][0] + t * (tr[i][0] - tr[i - 1][0]), tr[i - 1][1] + t * (tr[i][1] - tr[i - 1][1])];
+  }
+  return tr[tr.length - 1];
+}
+function effacerApproche() { if (P.appr && P.appr.couche) P.appr.couche.remove(); P.appr = null; }
+function texteManoeuvre(st) {
+  const m = st.maneuver || {}, mod = m.modifier || '', type = m.type || '';
+  const rue = st.name ? ' sur ' + st.name : '';
+  if (type === 'arrive') return { f: '🏁', t: 'Arrivée sur le parcours' };
+  if (type === 'roundabout' || type === 'rotary') return { f: '⟳', t: 'Au rond-point, ' + (m.exit ? m.exit + (m.exit === 1 ? 're' : 'e') + ' sortie' : 'continue') + rue };
+  const T = { 'left': ['↰', 'tourne à gauche'], 'sharp left': ['↰', 'tourne franchement à gauche'], 'slight left': ['↖', 'prends légèrement à gauche'],
+    'right': ['↱', 'tourne à droite'], 'sharp right': ['↱', 'tourne franchement à droite'], 'slight right': ['↗', 'prends légèrement à droite'], 'uturn': ['↶', 'fais demi-tour'] };
+  const x = T[mod]; if (!x) return null;
+  return { f: x[0], t: x[1].charAt(0).toUpperCase() + x[1].slice(1) + rue };
+}
+function calculerApproche(ll, cible) {
+  const A = P.appr = P.appr || {};
+  A.charge = true; A.t = Date.now(); A.erreur = false;
+  const url = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/' + ll[1].toFixed(6) + ',' + ll[0].toFixed(6) + ';' + cible[1].toFixed(6) + ',' + cible[0].toFixed(6)
+    + '?overview=full&geometries=geojson&steps=true';
+  fetch(url).then(r => { if (!r.ok) throw 0; return r.json(); }).then(j => {
+    if (P.appr !== A || P.rejoint) return;
+    const rt = j.routes && j.routes[0]; if (!rt) throw 0;
+    const tr = rt.geometry.coordinates.map(c => [c[1], c[0]]); if (tr.length < 2) throw 0;
+    const cumul = [0]; for (let i = 1; i < tr.length; i++) cumul.push(cumul[i - 1] + distanceGPS(tr[i - 1], tr[i]));
+    A.trace = tr; A.cumul = cumul; A.total = cumul[cumul.length - 1];
+    A.etapes = [];
+    (rt.legs || []).forEach(lg => (lg.steps || []).forEach(st => {
+      const txt = texteManoeuvre(st); if (!txt || !st.maneuver || !st.maneuver.location) return;
+      A.etapes.push(Object.assign({ s: projeter([st.maneuver.location[1], st.maneuver.location[0]], tr, cumul).s }, txt));
+    }));
+    if (A.couche) A.couche.remove();
+    if (B.carte) A.couche = L.polyline(tr, { color: '#1e6fd9', weight: 6, opacity: 0.85, dashArray: '2 9', lineCap: 'round' }).addTo(B.carte);
+  }).catch(() => { A.erreur = true; }).then(() => { A.charge = false; });
+}
+function majApproche(ll, r, el) {
+  const A = P.appr, maintenant = Date.now();
+  const pa = A && A.trace ? projeter(ll, A.trace, A.cumul) : null;
+  const recalcul = !A || (!A.trace && !A.charge && (!A.erreur || maintenant - A.t > 60000))
+    || (pa && pa.ecart > 60 && !A.charge && maintenant - A.t > 30000);
+  if (recalcul) calculerApproche(ll, r.proche);
+  if (!pa) return false;
+  const reste = Math.max(0, A.total - pa.s);
+  P.cible = pointA(A.trace, A.cumul, Math.min(A.total, pa.s + 30));   // la flèche suit le chemin
+  const et = (A.etapes || []).find(x => x.s > pa.s + 5);
+  const d = et ? et.s - pa.s : 0;
+  const consigne = et ? `<div style="display:flex;align-items:center;gap:10px;margin-top:6px"><span style="font-size:36px;line-height:1;font-weight:800">${et.f}</span>
+    <span style="font-size:18px;font-weight:800">${d < 30 ? 'Maintenant' : 'Dans ' + texteDistance(d)} : ${esc(et.t)}</span></div>` : '';
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:14px">${boussoleHTML()}<div><strong>Itinéraire vers le parcours</strong> <span class="petit">(ligne bleue)</span><br>
+    <span style="font-size:24px;font-weight:800">${texteDistance(reste)}</span> <span class="petit">par les chemins</span><br><span class="petit" id="b-cap"></span></div></div>${consigne}
+    ${pa.ecart > 60 ? '<div class="petit" style="margin-top:6px">Tu t\'écartes de la ligne bleue : recalcul…</div>' : ''}
+    <div class="petit" style="margin-top:6px;opacity:.75">À cheval : évite les sentiers de moins d'1 m. Itinéraire : OSRM, © OpenStreetMap.</div>`;
+  return true;
+}
 
 /* Cap (en degrés, 0 = nord) pour aller du point a au point b. */
 function capGPS(a, b) {
@@ -786,14 +859,17 @@ function majGuide(ll, precision) {
   /* 1. Pas encore sur le parcours : boussole vers le point le plus proche, aucune vibration. */
   if (!P.rejoint) {
     if (r.ecart <= 30 && precision <= 40) {
-      P.rejoint = true; P.hors = 0; P.alerte = false; P.sensOk = false;
+      P.rejoint = true; P.hors = 0; P.alerte = false; P.sensOk = false; effacerApproche();
       preparerBoucle(r); r = suiviGuide(ll); P.s0 = r.s;
       toast('Tu es sur le parcours. Bonne balade !');
     } else {
       P.cible = r.proche;
       el.className = 'alerte';
-      el.innerHTML = `<div style="display:flex;align-items:center;gap:14px">${boussoleHTML()}<div><strong>Rejoins le parcours</strong><br>
-        <span style="font-size:24px;font-weight:800">${texteDistance(r.ecart)}</span><br><span class="petit" id="b-cap"></span></div></div>`;
+      if (!majApproche(ll, r, el)) {
+        el.innerHTML = `<div style="display:flex;align-items:center;gap:14px">${boussoleHTML()}<div><strong>Rejoins le parcours</strong><br>
+          <span style="font-size:24px;font-weight:800">${texteDistance(r.ecart)}</span> <span class="petit">à vol d'oiseau</span><br><span class="petit" id="b-cap"></span>
+          ${P.appr && P.appr.charge ? '<br><span class="petit">Calcul de l\'itinéraire…</span>' : P.appr && P.appr.erreur ? '<br><span class="petit">Itinéraire indisponible (réseau ?) : suis la flèche.</span>' : ''}</div></div>`;
+      }
       P.angle = null; orienterFleche();
       return;
     }

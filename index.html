@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tagada</title>
+<meta name="theme-color" content="#2B1D13">
+<meta name="description" content="Balades à cheval : GPS, parcours partagés, carnet du cheval et forum des cavaliers.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icones/icone-192.png">
+<link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tagada">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+<main id="ecrans">
+<section class="ecran" id="ecran-ecurie">
+<div class="entete" style="height:300px;padding:18px 20px 54px">
+<div class="photo-entete" aria-hidden="true"><video id="video-cheval" src="img/cheval.mp4" poster="img/cheval-entete.jpg" autoplay muted loop playsinline></video></div>
+<div style="display:flex;justify-content:space-between;align-items:center;position:relative">
+<div class="titre" style="font-weight:800;font-size:22px;color:var(--or)">Tagada</div>
+<div class="sur" id="aujourdhui"></div>
+</div>
+<h1 style="margin-top:10px;position:relative;max-width:210px">Bonjour, cavalier</h1>
+<div style="position:relative;margin-top:8px;font-size:13px;font-weight:600;color:var(--or)">© Ducoeur J.</div>
+</div>
+<div id="ecurie-contenu"></div>
+</section>
+<section class="ecran" id="ecran-balade"></section>
+<section class="ecran" id="ecran-parcours"></section>
+<section class="ecran" id="ecran-carnet"></section>
+<section class="ecran" id="ecran-forum"></section>
+</main>
+<nav id="barre"><button data-ecran="ecurie" aria-label="Écurie"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 11l9-7 9 7v10H3z"/><path d="M9 21v-6h6v6"/></svg>Écurie</button><button data-ecran="balade" aria-label="Balade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/></svg>Balade</button><button data-ecran="parcours" aria-label="Parcours"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h8a3 3 0 000-6H8a3 3 0 010-6h8"/></svg>Parcours</button><button data-ecran="carnet" aria-label="Carnet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 3h12a2 2 0 012 2v16H7a2 2 0 01-2-2z"/><path d="M9 7h6M9 11h6"/></svg>Carnet</button><button data-ecran="forum" aria-label="Forum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>Forum</button></nav>
+</div>
+<div id="fenetre" role="dialog" aria-modal="true"><div class="boite" id="fenetre-boite"></div></div>
+<div id="toast" role="status"></div>
+<input type="file" id="fichier-photo" accept="image/*" hidden>
+<input type="file" id="fichier-gpx" hidden>
+<input type="file" id="fichier-sauvegarde" accept="application/json,.json" hidden>
+<script src="lib/leaflet.js"></script>
+<script src="lib/firebase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -20,7 +20,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && Ec
 const CLE = 'criniere.v1';
 const COUL = { pas: '#b9d1a8', trot: '#2f5d3a', galop: '#c9932e', arret: '#d8cfc4' };
 const NOM_ALLURE = { pas: 'Pas', trot: 'Trot', galop: 'Galop', arret: 'Arrêt' };
-const MET = { pas: 3.8, trot: 5.8, galop: 7.3, arret: 1.5 };      // intensité pour le cavalier
+const MET = { pas: 3.8, trot: 5.8, galop: 7.3, arret: 1 };      // intensité pour le cavalier (1 = repos)
+/* On compte seulement les calories dues à la balade (au-dessus du repos) : à l'arrêt, 0 kcal. */
+const kcalNettes = (g, sec) => Math.max(0, MET[g] - 1) * (Number(D.cavalier.poids) || 75) * sec / 3600;
 const EFFORT = { pas: 1, trot: 2.5, galop: 4, arret: 0 };        // points de charge par minute pour le cheval
 
 function aujourdHui() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -396,7 +398,7 @@ function demarrerBaladeSuite() {
   demarrerMouvement();
   M.surPic = detecterChute;
   B.watch = navigator.geolocation.watchPosition(surPosition, err => { const g = $('#b-gps'); if (g) { g.style.display = 'block'; g.textContent = err.code === 1 ? (aideLocalisation(), 'Autorise la localisation pour Tagada (voir les explications).') : 'Recherche du signal GPS…'; } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
-  B.dernierTick = null; B.allureCalc = null; B.tick = setInterval(tickBalade, 250);
+  B.dernierTick = null; B.allureCalc = null; B.candidat = null; B.tick = setInterval(tickBalade, 250);
   panneauBalade();
 }
 function surPosition(p) {
@@ -417,10 +419,12 @@ function surPosition(p) {
 function classerAllure(kmh, mv) {
   const mouv = mv.ok, fiable = mouv && mv.conf > 0.3;
   if (kmh != null && B.precision != null && B.precision <= 30) {
+    /* Vitesses moyennes d'un cheval de 1,60 m à 1,78 m au garrot :
+       pas 4–7,5 km/h, trot 10–16 km/h, galop 17–27 km/h. */
     if (kmh < 1.5 && (!mouv || mv.std < 0.8)) return 'arret';
-    if (kmh < 7) return 'pas';
-    if (kmh < 9.5) return fiable && mv.freq > 2.2 ? 'trot' : (kmh < 8 ? 'pas' : 'trot');
-    if (kmh < 16) return fiable && mv.freq < 2.0 && mv.std > 3 ? 'galop' : 'trot';
+    if (kmh < 7.5) return 'pas';
+    if (kmh < 10) return fiable && mv.freq > 2.2 ? 'trot' : (kmh < 8.5 ? 'pas' : 'trot');
+    if (kmh < 17) return fiable && mv.freq < 2.0 && mv.std > 3 ? 'galop' : 'trot';
     return 'galop';
   }
   if (!mouv) return 'arret';
@@ -444,17 +448,24 @@ function tickBalade() {
   if (dt > 8) {
     /* Le téléphone a été verrouillé ou l'appli mise de côté : on garde le temps écoulé (compté « à l'arrêt »,
        l'allure n'étant pas connue) et le trou sera relié au prochain point GPS. */
-    const s0 = B.s; s0.duree += dt; s0.allures.arret += dt; s0.kcal += MET.arret * (Number(D.cavalier.poids) || 75) * dt / 3600;
+    const s0 = B.s; s0.duree += dt; s0.allures.arret += dt; s0.kcal += kcalNettes('arret', dt);
     s0.coupures = (s0.coupures || 0) + dt; s0.ruban.push({ g: 'arret', s: dt });
     toast('Enregistrement interrompu pendant ' + duree(dt) + '. La balade continue.');
     majBalade(); return;
   }
   const s = B.s, kmh = B.vitesse != null ? B.vitesse * 3.6 : null;
   /* L'allure est recalculée chaque seconde ; le chrono, lui, avance tous les quarts de seconde. */
-  if (!B.allureCalc || maintenant - B.allureCalc.t >= 1000) { const mv = analyseMouvement(), g0 = classerAllure(kmh, mv); B.allureCalc = { t: maintenant, g: g0, cad: cadenceFoulees(g0, mv) }; }
+  if (!B.allureCalc || maintenant - B.allureCalc.t >= 1000) {
+    const mv = analyseMouvement(), g0 = classerAllure(kmh, mv);
+    /* Lissage : une nouvelle allure n'est retenue qu'après 3 secondes de suite (évite les sauts dus au GPS). */
+    const avant = B.allureCalc ? B.allureCalc.g : g0;
+    B.candidat = B.candidat && B.candidat.g === g0 ? { g: g0, n: B.candidat.n + 1 } : { g: g0, n: 1 };
+    const g1 = g0 === avant || B.candidat.n >= 3 ? g0 : avant;
+    B.allureCalc = { t: maintenant, g: g1, cad: cadenceFoulees(g1, mv) };
+  }
   const g = B.allureCalc.g, cad = B.allureCalc.cad;
   s.allure = g; s.cadence = cad; s.duree += dt; s.allures[g] += dt; s.foulees += cad * dt;
-  s.kcal += MET[g] * (Number(D.cavalier.poids) || 75) * dt / 3600;
+  s.kcal += kcalNettes(g, dt);
   const der = s.ruban[s.ruban.length - 1]; if (der && der.g === g) der.s += dt; else s.ruban.push({ g, s: dt });
   if (kmh != null) B.vitesseAff = kmh;
   majBalade();
@@ -482,7 +493,7 @@ function finirBalade() {
   B.s = null; panneauBalade();
 }
 function bilanBalade(s) {
-  const lignes = ['pas', 'trot', 'galop', 'arret'].map(g => `<div><span>${NOM_ALLURE[g]}</span><span>${duree(s.allures[g])}${g !== 'arret' ? ' · ' + nb(MET[g] * (Number(D.cavalier.poids) || 75) * s.allures[g] / 3600) + ' kcal' : ''}</span></div>`).join('');
+  const lignes = ['pas', 'trot', 'galop', 'arret'].map(g => `<div><span>${NOM_ALLURE[g]}</span><span>${duree(s.allures[g])}${g !== 'arret' ? ' · ' + nb(kcalNettes(g, s.allures[g])) + ' kcal' : ''}</span></div>`).join('');
   fenetre(`<div class="petit">${esc(nomCheval())} · ${dateFr(s.debut)}</div><h1>Balade terminée</h1>
     <div style="font-size:16px"><b>${km(s.distance)}</b> km · <b>${duree(s.duree)}</b> · <b>${nb(s.distance / 1000 / (s.duree / 3600 || 1), 1)}</b> km/h moy.</div>
     <div class="deux"><div><div class="petit">Foulées de ${esc(nomCheval())}</div><div class="gros">${nb(s.foulees)}</div></div><div><div class="petit">Tes calories</div><div class="gros">${nb(s.kcal)} kcal</div></div></div>

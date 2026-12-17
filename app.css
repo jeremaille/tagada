@@ -1,3 +1,4 @@
+@font-face{font-family:Rye;font-weight:400;font-display:swap;src:url(fonts/rye-latin-400-normal.woff2) format("woff2")}
 @font-face{font-family:Archivo;font-weight:600;src:url(fonts/archivo-latin-600-normal.woff2) format("woff2")}
 @font-face{font-family:Archivo;font-weight:800;src:url(fonts/archivo-latin-800-normal.woff2) format("woff2")}
 @font-face{font-family:Inter;font-weight:400;src:url(fonts/inter-latin-400-normal.woff2) format("woff2")}
@@ -32,7 +33,7 @@ label.champ{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(
 .alerte{background:#fff3dc;color:#5a3200;padding:10px 14px;border-radius:12px;font-size:14px}
 .danger{background:#fbe9e6;color:#6e1f16;padding:10px 14px;border-radius:12px;font-size:14px}
 nav#barre{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;background:var(--nuit);padding:8px 8px calc(8px + env(safe-area-inset-bottom));flex:none}
-nav#barre button{background:none;border:0;color:#e8d9c8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;height:52px;border-radius:12px}
+nav#barre button{background:none;border:0;color:#f0c14b;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:13px;font-weight:600;height:52px;border-radius:12px}
 nav#barre button.actif{background:var(--laiton);color:var(--nuit);font-weight:600}
 nav#barre svg{width:20px;height:20px}
 /* accueil : photo du cheval avec un lent mouvement de caméra */
@@ -119,3 +120,11 @@ nav#barre svg{width:20px;height:20px}
 #mp-touches button:active{background:#4a2e1c}
 #mp-clavier>.btn{width:236px}
 #mp-clavier div .btn{width:113px;background:#1b1410;color:#f4ead8;border-color:#4a3a2c}
+
+/* Logo vertical « TAGADA » : même mouvement que le premier essai —
+   les lettres sautent par trois (ta-ga-da) et le mot se balance doucement */
+.logo-tagada{position:absolute;left:14px;top:12px;z-index:2;display:flex;flex-direction:column;align-items:center;line-height:.95;font-family:Rye,Archivo,serif;font-size:38px;color:#f0c14b;-webkit-text-stroke:.6px #2b1d13;text-shadow:0 2px 4px rgba(0,0,0,.45);pointer-events:none;transform-origin:50% 50%;animation:tangueLogo 3.6s ease-in-out infinite}
+.logo-tagada span{display:block;animation:galopLogo .9s ease-in-out infinite}
+.logo-tagada span:nth-child(3n+2){animation-delay:.15s}.logo-tagada span:nth-child(3n){animation-delay:.3s}
+@keyframes galopLogo{0%,100%{transform:translateY(0)}30%{transform:translateY(-9px)}60%{transform:translateY(2px)}}
+@keyframes tangueLogo{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}

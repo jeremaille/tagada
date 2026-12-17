@@ -1,5 +1,5 @@
 /* Tagada – service worker du site : l'application s'ouvre même sans réseau. */
-const VERSION = 'tagada-site-v1';
+const VERSION = 'tagada-site-v2';
 const FICHIERS = [
   './',
   'app.css',

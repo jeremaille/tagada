@@ -254,7 +254,28 @@ function initCarte() {
   B.trace = L.polyline([], { color: '#2b1d13', weight: 5 }).addTo(B.carte);
   B.point = L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2b7bd6', fillOpacity: 1 });
   B.carte.on('dragstart', () => B.suivre = false);
-  if (navigator.geolocation) navigator.geolocation.getCurrentPosition(p => { const ll = [p.coords.latitude, p.coords.longitude]; B.point.setLatLng(ll).addTo(B.carte); B.carte.setView(ll, 15); }, () => {}, { enableHighAccuracy: true, timeout: 15000 });
+  localiser(false);
+}
+function localiser(appui) {
+  if (!navigator.geolocation) { toast('La localisation n\'est pas disponible sur ce téléphone.'); return; }
+  if (appui) toast('Recherche de ta position…');
+  navigator.geolocation.getCurrentPosition(p => {
+    const ll = [p.coords.latitude, p.coords.longitude]; B.point.setLatLng(ll).addTo(B.carte); B.carte.setView(ll, 15); B.suivre = true;
+  }, err => {
+    if (err.code === 1) aideLocalisation();
+    else if (appui) toast('Position introuvable pour l\'instant. Va à l\'extérieur et réessaie.');
+  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
+}
+function aideLocalisation() {
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const etapes = natif
+    ? '<li>Ouvre les <b>Paramètres</b> du téléphone → <b>Applications</b> → <b>Tagada</b>.</li><li><b>Autorisations</b> → <b>Position</b> → <b>Autoriser seulement si l\'appli est en cours d\'utilisation</b>, et active <b>Position exacte</b>.</li>'
+    : iphone
+      ? '<li>Ouvre <b>Réglages</b> → <b>Confidentialité et sécurité</b> → <b>Service de localisation</b> : il doit être activé.</li><li>Dans la même liste, touche <b>Sites web Safari</b> → <b>Lorsque l\'app est active</b>, et active <b>Position exacte</b>.</li><li>Reviens dans Tagada et touche le bouton ◎ sur la carte.</li>'
+      : '<li>Vérifie que la <b>Position</b> du téléphone est activée (dans le menu du haut de l\'écran).</li><li>Dans Chrome : touche le petit <b>cadenas</b> ou les <b>réglages</b> à gauche de l\'adresse → <b>Autorisations</b> → <b>Position</b> → <b>Autoriser</b>.</li><li>Si Tagada est sur l\'écran d\'accueil : appui long sur l\'icône → <b>Infos sur l\'appli</b> → <b>Autorisations</b> → <b>Position</b>.</li>';
+  fenetre(`<h2>📍 Tagada n'a pas accès à ta position</h2><p style="margin:0 0 8px">Sans la position, la carte et l'enregistrement des balades ne peuvent pas fonctionner.</p>
+    <ol style="margin:0 0 12px;padding-left:20px;display:flex;flex-direction:column;gap:6px">${etapes}</ol>
+    <button class="btn laiton" id="al-ok">J'ai compris</button>`, b => { $('#al-ok', b).onclick = fermer; });
 }
 function rendreBalade() {
   const el = $('#ecran-balade');
@@ -262,7 +283,7 @@ function rendreBalade() {
     el.innerHTML = `<div style="position:relative"><div id="carte"></div>
       <button id="recentrer" aria-label="Me recentrer" style="position:absolute;left:12px;bottom:34px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4a2e1c" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></div>
       <div id="balade-panneau"></div>`;
-    $('#recentrer').onclick = () => { B.suivre = true; const ll = B.point.getLatLng(); if (ll.lat) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); };
+    $('#recentrer').onclick = () => { B.suivre = true; const ll = B.point.getLatLng(); if (ll.lat && B.carte.hasLayer(B.point)) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); else localiser(true); };
     setTimeout(initCarte, 30);
   } else if (B.carte) setTimeout(() => B.carte.invalidateSize(), 30);
   panneauBalade();
@@ -319,7 +340,7 @@ function demarrerBaladeSuite() {
   Ecran.garder(true);
   demarrerMouvement();
   M.surPic = detecterChute;
-  B.watch = navigator.geolocation.watchPosition(surPosition, err => { const g = $('#b-gps'); if (g) { g.style.display = 'block'; g.textContent = err.code === 1 ? 'Autorise la localisation pour Tagada dans les réglages du téléphone.' : 'Recherche du signal GPS…'; } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+  B.watch = navigator.geolocation.watchPosition(surPosition, err => { const g = $('#b-gps'); if (g) { g.style.display = 'block'; g.textContent = err.code === 1 ? (aideLocalisation(), 'Autorise la localisation pour Tagada (voir les explications).') : 'Recherche du signal GPS…'; } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
   B.dernierTick = null; B.allureCalc = null; B.tick = setInterval(tickBalade, 250);
   panneauBalade();
 }

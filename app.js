@@ -256,25 +256,44 @@ function initCarte() {
   B.carte.on('dragstart', () => B.suivre = false);
   localiser(false);
 }
+const DIAG = { perm: '?', err: '-', debut: 0 };
 function localiser(appui) {
   if (!navigator.geolocation) { toast('La localisation n\'est pas disponible sur ce téléphone.'); return; }
   if (appui) toast('Recherche de ta position…');
-  navigator.geolocation.getCurrentPosition(p => {
+  let repondu = false, veille = null; DIAG.debut = Date.now(); DIAG.err = '-';
+  const fin = () => { repondu = true; clearTimeout(garde); if (veille != null) { navigator.geolocation.clearWatch(veille); veille = null; } };
+  /* Si le navigateur ne répond pas (question cachée ou bloquée sans le dire), on explique quoi faire. */
+  const garde = setTimeout(() => { if (!repondu && appui) aideLocalisation('silence'); }, 12000);
+  const ok = p => {
+    if (repondu) return; fin();
     const ll = [p.coords.latitude, p.coords.longitude]; B.point.setLatLng(ll).addTo(B.carte); B.carte.setView(ll, 15); B.suivre = true;
-  }, err => {
-    if (err.code === 1) aideLocalisation();
-    else if (appui) toast('Position introuvable pour l\'instant. Va à l\'extérieur et réessaie.');
-  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
+    if (appui) toast('Position trouvée ✓');
+  };
+  const ko = (err, essai) => {
+    DIAG.err = err.code + ' ' + (err.message || '');
+    if (repondu) return;
+    if (err.code === 1) { fin(); aideLocalisation('refus'); return; }
+    if (!essai) { navigator.geolocation.getCurrentPosition(ok, e => ko(e, 2), { enableHighAccuracy: false, timeout: 20000, maximumAge: 300000 }); return; }
+    fin(); if (appui) toast('Position introuvable pour l\'instant. Va à l\'extérieur et réessaie.');
+  };
+  if (navigator.permissions?.query) navigator.permissions.query({ name: 'geolocation' }).then(st => { DIAG.perm = st.state; if (st.state === 'denied' && !repondu) { fin(); if (appui) aideLocalisation('refus'); } }).catch(() => {});
+  /* Deux demandes en parallèle : certains téléphones répondent mieux à l'une qu'à l'autre. */
+  navigator.geolocation.getCurrentPosition(ok, e => ko(e, 0), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  try { veille = navigator.geolocation.watchPosition(ok, () => {}, { enableHighAccuracy: true, maximumAge: 10000 }); } catch (e) {}
 }
-function aideLocalisation() {
+function aideLocalisation(cas) {
+  if (document.querySelector('#al-ok')) return;
   const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent);
   const etapes = natif
     ? '<li>Ouvre les <b>Paramètres</b> du téléphone → <b>Applications</b> → <b>Tagada</b>.</li><li><b>Autorisations</b> → <b>Position</b> → <b>Autoriser seulement si l\'appli est en cours d\'utilisation</b>, et active <b>Position exacte</b>.</li>'
     : iphone
       ? '<li>Ouvre <b>Réglages</b> → <b>Confidentialité et sécurité</b> → <b>Service de localisation</b> : il doit être activé.</li><li>Dans la même liste, touche <b>Sites web Safari</b> → <b>Lorsque l\'app est active</b>, et active <b>Position exacte</b>.</li><li>Reviens dans Tagada et touche le bouton ◎ sur la carte.</li>'
-      : '<li>Vérifie que la <b>Position</b> du téléphone est activée (dans le menu du haut de l\'écran).</li><li>Dans Chrome : touche le petit <b>cadenas</b> ou les <b>réglages</b> à gauche de l\'adresse → <b>Autorisations</b> → <b>Position</b> → <b>Autoriser</b>.</li><li>Si Tagada est sur l\'écran d\'accueil : appui long sur l\'icône → <b>Infos sur l\'appli</b> → <b>Autorisations</b> → <b>Position</b>.</li>';
-  fenetre(`<h2>📍 Tagada n'a pas accès à ta position</h2><p style="margin:0 0 8px">Sans la position, la carte et l'enregistrement des balades ne peuvent pas fonctionner.</p>
+      : '<li>Vérifie que la <b>Position</b> du téléphone est activée (menu du haut de l\'écran).</li><li>Ouvre <b>Chrome</b> → les <b>3 points</b> → <b>Paramètres</b> → <b>Paramètres des sites</b> → <b>Tous les sites</b>.</li><li>Touche <b>' + location.hostname + '</b> → <b>Position</b> → <b>Autoriser</b>.</li><li>Reviens dans Tagada et touche le bouton ◎ sur la carte.</li>';
+  const titre = cas === 'silence' ? '📍 Ta position ne répond pas' : '📍 Tagada n\'a pas accès à ta position';
+  const intro = cas === 'silence' ? 'Le téléphone ne donne pas la position à Tagada, sans doute parce que la demande d\'autorisation a été cachée ou bloquée. Autorise-la à la main :' : 'Sans la position, la carte et l\'enregistrement des balades ne peuvent pas fonctionner.';
+  fenetre(`<h2>${titre}</h2><p style="margin:0 0 8px">${intro}</p>
     <ol style="margin:0 0 12px;padding-left:20px;display:flex;flex-direction:column;gap:6px">${etapes}</ol>
+    <p class="petit" style="margin:0 0 10px;opacity:.7">Détails pour Jérémy : autorisation « ${DIAG.perm} » · réponse ${DIAG.err} · ${Math.round((Date.now() - DIAG.debut) / 1000)} s · ${window.isSecureContext ? 'sécurisé' : 'non sécurisé'} · ${matchMedia('(display-mode: standalone)').matches ? 'icône' : 'navigateur'}</p>
     <button class="btn laiton" id="al-ok">J'ai compris</button>`, b => { $('#al-ok', b).onclick = fermer; });
 }
 function rendreBalade() {

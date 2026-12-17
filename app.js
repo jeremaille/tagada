@@ -588,19 +588,22 @@ $('#fichier-gpx').onchange = e => {
   r.readAsText(f); e.target.value = '';
 };
 function ongletsParcours(actif) {
-  return `<div class="entete bandeau" style="--photo:url(img/entete-parcours.jpg)"><div class="sur">${actif === 'tous' ? 'Balades partagées par les cavaliers' : 'Balades enregistrées et reçues'}</div><h1>Parcours</h1>
-    <div class="rang r2" style="margin-top:12px"><button class="btn ${actif === 'mes' ? 'laiton' : 'contour'}" data-onglet="mes" style="height:40px;font-size:15px">Mes parcours</button><button class="btn ${actif === 'tous' ? 'laiton' : 'contour'}" data-onglet="tous" style="height:40px;font-size:15px">Tous les cavaliers</button></div></div>`;
+  const sur = actif === 'tous' ? 'Balades partagées par les membres' : actif === 'officiel' ? 'Itinéraires équestres balisés' : 'Balades enregistrées et reçues';
+  const bo = (cle, txt) => `<button class="btn ${actif === cle ? 'laiton' : 'contour'}" data-onglet="${cle}" style="height:auto;min-height:48px;font-size:13px;line-height:1.15;padding:4px 6px">${txt}</button>`;
+  return `<div class="entete bandeau" style="--photo:url(img/entete-parcours.jpg)"><div class="sur">${sur}</div><h1>Parcours</h1>
+    <div class="rang r3" style="margin-top:12px">${bo('mes', 'Mes parcours')}${bo('tous', 'Itinéraires des membres')}${bo('officiel', 'Pistes officielles')}</div></div>`;
 }
 function lierOnglets(el) { $$('[data-onglet]', el).forEach(b => b.onclick = () => { P.onglet = b.dataset.onglet; rendreParcours(); }); }
 function rendreParcours() {
   if (P.onglet === 'tous') { rendreCommunaute(); return; }
+  if (P.onglet === 'officiel') { rendrePistes(); return; }
   const el = $('#ecran-parcours'), liste = D.itineraires.slice().reverse();
   el.innerHTML = `${ongletsParcours('mes')}
     <div class="section" style="display:flex;flex-direction:column;gap:12px">
       ${P.guide ? `<div class="alerte"><strong>Parcours suivi :</strong> ${esc(P.guide.nom)} <button class="btn contour" id="p-stop" style="height:40px;margin-top:8px;font-size:14px">Ne plus suivre</button></div>` : ''}
       ${liste.length ? liste.map(it => `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
           <div><div class="titre" style="font-weight:800;font-size:18px">${esc(it.nom)}</div>
-          <div class="petit">${km(it.distance)} km · ${dateFr(it.date)}${it.auteur ? ' · de ' + esc(it.auteur) : it.recu ? ' · reçu' : ''}${it.publie ? ' · partagé ✓' : ''}</div>
+          <div class="petit">${km(it.distance)} km · ${dateFr(it.date)}${String(it.source || '').startsWith('osm-') ? ' · piste officielle' : it.auteur ? ' · de ' + esc(it.auteur) : it.recu ? ' · reçu' : ''}${it.publie ? ' · partagé ✓' : ''}</div>
           ${it.note ? `<div style="font-size:14px;color:#4f3b2d;margin-top:4px">${esc(it.note)}</div>` : ''}</div>
           <div class="rang" style="grid-template-columns:1fr 1fr 52px">
             <button class="btn foret" data-suivre="${it.id}" style="height:44px;font-size:15px">Suivre</button>
@@ -1067,10 +1070,10 @@ function rendreCommunaute() {
       <div class="petit">En Wallonie, à cheval : chemins et routes oui, sentiers de moins d'1 m non. Respecte les panneaux rouges de chasse.</div>
       ${PC.erreur ? `<div class="alerte">${esc(PC.erreur)}</div>` : ''}
       ${!PC.liste && !PC.erreur ? '<p class="petit" style="text-align:center;margin:30px 0">Chargement des parcours…</p>' : ''}
-      ${PC.liste && !liste.length ? '<p style="margin:0">Aucun parcours partagé pour l\'instant. Enregistre ta prochaine balade : elle sera la première !</p>' : ''}
+      ${PC.liste && !liste.length ? '<p style="margin:0">Aucun itinéraire partagé par les membres pour l\'instant. Enregistre ta prochaine balade : elle sera la première !</p>' : ''}
       ${liste.map(x => { const a = deja(x.id), moi = x.uid === F.uid; return `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
         <div><div class="titre" style="font-weight:800;font-size:18px">${esc(x.nom)}</div>
-        <div class="petit">${km(x.distance)} km · par ${moi ? 'toi' : esc(x.auteur)}${x.loin != null ? ' · à ' + km(x.loin) + ' km de toi' : ''}</div>
+        <div class="petit">Itinéraire de ${moi ? 'toi' : esc(x.auteur || 'un membre')} · ${km(x.distance)} km${x.loin != null ? ' · à ' + km(x.loin) + ' km de toi' : ''}</div>
         ${x.note ? `<div style="font-size:14px;color:#4f3b2d;margin-top:4px">${esc(x.note)}</div>` : ''}</div>
         <div class="rang" style="grid-template-columns:1fr 52px">
           ${a ? `<button class="btn foret" data-csuivre="${esc(x.id)}" style="height:44px;font-size:15px">Suivre</button>` : `<button class="btn laiton" data-cajout="${esc(x.id)}" style="height:44px;font-size:15px">Ajouter à mes parcours</button>`}
@@ -1100,6 +1103,95 @@ function rendreCommunaute() {
       }, 'Signaler'); };
     });
   });
+}
+
+/* ---------- PISTES OFFICIELLES : itinéraires équestres balisés d'OpenStreetMap ---------- */
+const PO = { liste: null, charge: false, erreur: '', centre: null };
+function couleurBalise(osmc) {
+  const c = (osmc || '').split(':')[0];
+  return { green: '#2e9e44', red: '#d23b3b', blue: '#2f6fd1', yellow: '#e6c200', white: '#ffffff', black: '#222', orange: '#e67e22', purple: '#7b3fbf', brown: '#8b5a2b' }[c] || '#7b3fbf';
+}
+/* Les pistes arrivent en morceaux : on les remet bout à bout pour pouvoir les suivre comme un GPS. */
+function assemblerMorceaux(morceaux) {
+  const reste = morceaux.filter(m => m.length > 1).map(m => m.slice());
+  if (!reste.length) return [];
+  reste.sort((a, b) => b.length - a.length);
+  let chaine = reste.shift();
+  while (reste.length) {
+    let best = Infinity, bi = 0, mode = 0;
+    const deb = chaine[0], fin = chaine[chaine.length - 1];
+    reste.forEach((m, i) => {
+      const a = m[0], z = m[m.length - 1];
+      [[distanceGPS(fin, a), 0], [distanceGPS(fin, z), 1], [distanceGPS(deb, z), 2], [distanceGPS(deb, a), 3]].forEach(([d, k]) => { if (d < best) { best = d; bi = i; mode = k; } });
+    });
+    const m = reste.splice(bi, 1)[0];
+    if (mode === 0) chaine = chaine.concat(m.slice(1));
+    else if (mode === 1) chaine = chaine.concat(m.reverse().slice(1));
+    else if (mode === 2) chaine = m.slice(0, -1).concat(chaine);
+    else chaine = m.reverse().slice(0, -1).concat(chaine);
+  }
+  return chaine;
+}
+function chargerPistes(force) {
+  if (PO.charge || (PO.liste && !force)) return;
+  PO.charge = true; PO.erreur = '';
+  const chercher = c => {
+    PO.centre = c;
+    const bbox = [c[0] - 0.15, c[1] - 0.22, c[0] + 0.15, c[1] + 0.22].map(v => v.toFixed(4)).join(',');
+    const q = '[out:json][timeout:25];relation["route"="horse"](' + bbox + ');out geom;';
+    return fetch('https://overpass-api.de/api/interpreter', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) })
+      .then(r => { if (!r.ok) throw new Error('overpass'); return r.json(); })
+      .then(j => {
+        PO.liste = (j.elements || []).map(rel => {
+          const t = rel.tags || {};
+          const morceaux = (rel.members || []).filter(m => m.type === 'way' && m.geometry && m.geometry.length > 1).map(m => m.geometry.map(g => [g.lat, g.lon]));
+          const trace = simplifier(assemblerMorceaux(morceaux));
+          if (trace.length < 2) return null;
+          let loin = Infinity; for (let i = 0; i < trace.length; i += 5) loin = Math.min(loin, distanceGPS(c, trace[i]));
+          return { id: 'osm-' + rel.id, nom: t.name || t.ref || 'Piste balisée sans nom', note: t.description || '', couleur: couleurBalise(t['osmc:symbol']), trace, distance: Math.round(longueur(trace)), loin };
+        }).filter(Boolean).sort((a, b) => a.loin - b.loin);
+      });
+  };
+  const fini = () => { PO.charge = false; if (ecranActif === 'parcours' && P.onglet === 'officiel') rendrePistes(); };
+  const parDefaut = () => (B.carte ? [B.carte.getCenter().lat, B.carte.getCenter().lng] : [50.15, 4.43]);
+  new Promise(ok => {
+    try { navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude, p.coords.longitude]), () => ok(parDefaut()), { enableHighAccuracy: false, maximumAge: 600000, timeout: 10000 }); }
+    catch (e) { ok(parDefaut()); }
+  }).then(chercher)
+    .catch(() => { PO.erreur = navigator.onLine ? 'Impossible de charger les pistes pour l\'instant. Réessaie dans un moment.' : 'Pas de connexion internet. Les pistes déjà ajoutées restent dans « Mes parcours ».'; })
+    .then(fini);
+}
+function rendrePistes() {
+  const el = $('#ecran-parcours');
+  chargerPistes();
+  const deja = idd => D.itineraires.find(x => x.source === idd);
+  const liste = PO.liste || [];
+  el.innerHTML = `${ongletsParcours('officiel')}
+    <div class="section" style="display:flex;flex-direction:column;gap:12px">
+      <div class="petit">Pistes balisées autour de toi (environ 15 km), reprises d'OpenStreetMap. Sur le terrain, suis le balisage de la couleur indiquée.</div>
+      ${PO.erreur ? `<div class="alerte">${esc(PO.erreur)}</div>` : ''}
+      ${PO.charge ? '<p class="petit" style="text-align:center;margin:30px 0">Recherche des pistes balisées…</p>' : ''}
+      ${PO.liste && !liste.length ? '<p style="margin:0">Aucune piste balisée trouvée autour de toi. Les itinéraires des membres sont dans l\'autre onglet.</p>' : ''}
+      ${PO.charge ? '' : liste.map(x => { const a = deja(x.id); return `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;gap:10px;align-items:center"><span style="flex:none;width:18px;height:18px;border-radius:50%;background:${x.couleur};border:3px solid #7b3fbf"></span>
+        <div class="titre" style="font-weight:800;font-size:18px">${esc(x.nom)}</div></div>
+        <div class="petit">Piste officielle · ${km(x.distance)} km${isFinite(x.loin) ? ' · à ' + km(x.loin) + ' km de toi' : ''}</div>
+        <div class="rang r2">
+          <button class="btn foret" data-osuivre="${esc(x.id)}" style="height:44px;font-size:15px">Suivre</button>
+          ${a ? '<button class="btn contour" disabled style="height:44px;font-size:15px">Dans mes parcours ✓</button>' : `<button class="btn laiton" data-oajout="${esc(x.id)}" style="height:44px;font-size:15px">Ajouter à mes parcours</button>`}</div>
+      </div>`; }).join('')}
+      ${PO.liste || PO.erreur ? '<button class="btn contour" id="o-maj">Actualiser autour de moi</button>' : ''}
+      <p class="petit" style="margin:0">Seules les pistes inscrites dans OpenStreetMap apparaissent ici. Pistes : © OpenStreetMap.</p>
+    </div>`;
+  lierOnglets(el);
+  const t = idd => liste.find(x => x.id === idd);
+  const om = $('#o-maj'); if (om) om.onclick = () => { PO.liste = null; chargerPistes(true); rendrePistes(); };
+  $$('[data-oajout]', el).forEach(b => b.onclick = () => {
+    const x = t(b.dataset.oajout);
+    D.itineraires.push({ id: id(), nom: x.nom, note: 'Piste officielle balisée', date: aujourdHui(), distance: x.distance, trace: x.trace, recu: true, source: x.id });
+    sauver(); toast('Ajoutée à « Mes parcours ». Elle marche aussi sans réseau.'); rendrePistes();
+  });
+  $$('[data-osuivre]', el).forEach(b => b.onclick = () => { const x = t(b.dataset.osuivre); suivreParcours(deja(x.id) || { id: x.id, nom: x.nom, trace: x.trace, distance: x.distance }); });
 }
 
 /* ---------- Version site internet ---------- */

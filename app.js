@@ -199,7 +199,8 @@ function rendreEcurie() {
     </div></div>
   <div class="section"><h2>À ne pas oublier</h2>
     <div class="liste">${r.length ? r.map(x => `<div><span>${esc(x.titre)}</span><span style="font-size:13px;font-weight:600;color:${joursAvant(x.date) <= 7 ? '#a35d00' : 'var(--doux)'}">${quand(x.date)}</span></div>`).join('') : '<div><span class="petit">Aucun rendez-vous. Ajoute les soins dans le Carnet.</span></div>'}</div>
-  </div>`;
+  </div>
+  <p style="margin:6px 0 18px;text-align:center;font-size:12px;letter-spacing:.3px;color:var(--doux)">Tagada · © Ducoeur J.</p>`;
   $('#vers-fiche').onclick = e => { e.preventDefault(); aller('carnet', 'fiche'); };
   lierChevaux($('#ecurie-contenu'));
   $$('[data-va]', $('#ecurie-contenu')).forEach(a => a.onclick = e => { e.preventDefault(); aller(a.dataset.va, a.dataset.sous); });

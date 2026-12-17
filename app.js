@@ -260,26 +260,45 @@ const DIAG = { perm: '?', err: '-', debut: 0 };
 function localiser(appui) {
   if (!navigator.geolocation) { toast('La localisation n\'est pas disponible sur ce téléphone.'); return; }
   if (appui) toast('Recherche de ta position…');
-  let repondu = false, veille = null; DIAG.debut = Date.now(); DIAG.err = '-';
-  const fin = () => { repondu = true; clearTimeout(garde); if (veille != null) { navigator.geolocation.clearWatch(veille); veille = null; } };
-  /* Si le navigateur ne répond pas (question cachée ou bloquée sans le dire), on explique quoi faire. */
-  const garde = setTimeout(() => { if (!repondu && appui) aideLocalisation('silence'); }, 12000);
+  /* Le téléphone donne d'abord une position approximative (Wi-Fi, antennes), puis la vraie position GPS.
+     On ne s'arrête donc pas à la première réponse : on garde à chaque fois la plus précise, jusqu'à ±25 m (ou 90 s). */
+  if (B.loc) B.loc.stop();
+  let recu = false, meilleure = Infinity, veille = null, arret = null;
+  DIAG.debut = Date.now(); DIAG.err = '-';
+  const stop = () => {
+    clearTimeout(garde); clearTimeout(arret);
+    if (veille != null) { navigator.geolocation.clearWatch(veille); veille = null; }
+    if (B.loc === etat) B.loc = null;
+    if (recu && meilleure > 200 && appui) toast('Position seulement approximative (±' + Math.round(meilleure) + ' m). Va à l\'extérieur, ou active la « Position exacte » (bouton ◎ puis explications).');
+  };
+  const etat = { stop }; B.loc = etat;
+  /* Si le navigateur ne répond pas du tout (question cachée ou bloquée sans le dire), on explique quoi faire. */
+  const garde = setTimeout(() => { if (!recu && appui) aideLocalisation('silence'); }, 12000);
+  arret = setTimeout(stop, 90000);
   const ok = p => {
-    if (repondu) return; fin();
-    const ll = [p.coords.latitude, p.coords.longitude]; B.point.setLatLng(ll).addTo(B.carte); B.carte.setView(ll, 15); B.suivre = true;
-    if (appui) toast('Position trouvée ✓');
+    if (B.loc !== etat) return;
+    if (B.watch != null) { stop(); return; } /* une balade est en cours : c'est elle qui suit la position */
+    const acc = p.coords.accuracy || 9999;
+    const premier = !recu; recu = true; clearTimeout(garde);
+    if (acc >= meilleure) return; /* on ne remplace jamais une position par une moins précise */
+    meilleure = acc;
+    const ll = [p.coords.latitude, p.coords.longitude];
+    B.point.setLatLng(ll); if (!B.carte.hasLayer(B.point)) B.point.addTo(B.carte);
+    if (premier || B.suivre) { B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); B.suivre = true; }
+    if (acc <= 25) { if (appui) toast('Position trouvée ✓ (±' + Math.round(acc) + ' m)'); stop(); }
+    else if (premier && appui) toast('Position approximative (±' + Math.round(acc) + ' m)… recherche du GPS, reste un instant à l\'extérieur.');
   };
   const ko = (err, essai) => {
     DIAG.err = err.code + ' ' + (err.message || '');
-    if (repondu) return;
-    if (err.code === 1) { fin(); aideLocalisation('refus'); return; }
+    if (B.loc !== etat) return;
+    if (err.code === 1) { stop(); aideLocalisation('refus'); return; }
     if (!essai) { navigator.geolocation.getCurrentPosition(ok, e => ko(e, 2), { enableHighAccuracy: false, timeout: 20000, maximumAge: 300000 }); return; }
-    fin(); if (appui) toast('Position introuvable pour l\'instant. Va à l\'extérieur et réessaie.');
+    if (!recu) { stop(); if (appui) toast('Position introuvable pour l\'instant. Va à l\'extérieur et réessaie.'); }
   };
-  if (navigator.permissions?.query) navigator.permissions.query({ name: 'geolocation' }).then(st => { DIAG.perm = st.state; if (st.state === 'denied' && !repondu) { fin(); if (appui) aideLocalisation('refus'); } }).catch(() => {});
-  /* Deux demandes en parallèle : certains téléphones répondent mieux à l'une qu'à l'autre. */
-  navigator.geolocation.getCurrentPosition(ok, e => ko(e, 0), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
-  try { veille = navigator.geolocation.watchPosition(ok, () => {}, { enableHighAccuracy: true, maximumAge: 10000 }); } catch (e) {}
+  if (navigator.permissions?.query) navigator.permissions.query({ name: 'geolocation' }).then(st => { DIAG.perm = st.state; if (st.state === 'denied' && !recu && B.loc === etat) { stop(); if (appui) aideLocalisation('refus'); } }).catch(() => {});
+  /* Une demande rapide + une écoute continue du GPS (maximumAge 0 : pas de vieille position gardée en mémoire). */
+  navigator.geolocation.getCurrentPosition(ok, e => ko(e, 0), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  try { veille = navigator.geolocation.watchPosition(ok, () => {}, { enableHighAccuracy: true, maximumAge: 0 }); } catch (e) {}
 }
 function aideLocalisation(cas) {
   if (document.querySelector('#al-ok')) return;
@@ -288,7 +307,7 @@ function aideLocalisation(cas) {
     ? '<li>Ouvre les <b>Paramètres</b> du téléphone → <b>Applications</b> → <b>Tagada</b>.</li><li><b>Autorisations</b> → <b>Position</b> → <b>Autoriser seulement si l\'appli est en cours d\'utilisation</b>, et active <b>Position exacte</b>.</li>'
     : iphone
       ? '<li>Ouvre <b>Réglages</b> → <b>Confidentialité et sécurité</b> → <b>Service de localisation</b> : il doit être activé.</li><li>Dans la même liste, touche <b>Sites web Safari</b> → <b>Lorsque l\'app est active</b>, et active <b>Position exacte</b>.</li><li>Reviens dans Tagada et touche le bouton ◎ sur la carte.</li>'
-      : '<li>Vérifie que la <b>Position</b> du téléphone est activée (menu du haut de l\'écran).</li><li>Ouvre <b>Chrome</b> → les <b>3 points</b> → <b>Paramètres</b> → <b>Paramètres des sites</b> → <b>Tous les sites</b>.</li><li>Touche <b>' + location.hostname + '</b> → <b>Position</b> → <b>Autoriser</b>.</li><li>Reviens dans Tagada et touche le bouton ◎ sur la carte.</li>';
+      : '<li>Vérifie que la <b>Position</b> du téléphone est activée (menu du haut de l\'écran).</li><li>Ouvre <b>Chrome</b> → les <b>3 points</b> → <b>Paramètres</b> → <b>Paramètres des sites</b> → <b>Tous les sites</b>.</li><li>Touche <b>' + location.hostname + '</b> → <b>Position</b> → <b>Autoriser</b>.</li><li>Pour une position précise : <b>Paramètres</b> du téléphone → <b>Applications</b> → <b>Chrome</b> → <b>Autorisations</b> → <b>Position</b> → active <b>Utiliser la position exacte</b>.</li><li>Reviens dans Tagada et touche le bouton ◎ sur la carte.</li>';
   const titre = cas === 'silence' ? '📍 Ta position ne répond pas' : '📍 Tagada n\'a pas accès à ta position';
   const intro = cas === 'silence' ? 'Le téléphone ne donne pas la position à Tagada, sans doute parce que la demande d\'autorisation a été cachée ou bloquée. Autorise-la à la main :' : 'Sans la position, la carte et l\'enregistrement des balades ne peuvent pas fonctionner.';
   fenetre(`<h2>${titre}</h2><p style="margin:0 0 8px">${intro}</p>

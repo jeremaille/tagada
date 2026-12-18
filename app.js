@@ -163,11 +163,15 @@ function chargeSemaine() {
   }
   return Math.min(100, Math.round(pts / 6));
 }
+/* Rappels de TOUS les chevaux de l'écurie, chacun avec le nom de son cheval. */
 function rappels() {
-  const r = [];
-  if (D.cheval.vaccinProchain) r.push({ date: D.cheval.vaccinProchain, titre: 'Rappel de vaccin' });
-  if (D.cheval.vermifugeProchain) r.push({ date: D.cheval.vermifugeProchain, titre: 'Vermifuge' });
-  for (const s of D.soins) if (s.date >= aujourdHui()) r.push({ date: s.date, titre: s.type + (s.note ? ' : ' + s.note : '') });
+  const r = [], auj = aujourdHui();
+  [paquetActif()].concat(D.autres || []).forEach(pk => {
+    const c = pk.cheval || {}, nom = c.nom || 'ton cheval';
+    if (c.vaccinProchain) r.push({ date: c.vaccinProchain, titre: 'Rappel de vaccin', nom });
+    if (c.vermifugeProchain) r.push({ date: c.vermifugeProchain, titre: 'Vermifuge', nom });
+    for (const s of (pk.soins || [])) if (s.date >= auj) r.push({ date: s.date, titre: s.type + (s.note ? ' : ' + s.note : ''), nom });
+  });
   return r.sort((a, b) => a.date < b.date ? -1 : 1);
 }
 function quand(iso) { const j = joursAvant(iso); if (j < 0) return 'en retard'; if (j === 0) return "aujourd'hui"; if (j === 1) return 'demain'; if (j <= 14) return 'dans ' + j + ' jours'; return dateFr(iso); }
@@ -178,7 +182,8 @@ function rendreEcurie() {
   const a = Math.PI * (1 - ch / 100), ex = 66 + 56 * Math.cos(a), ey = 70 - 56 * Math.sin(a);
   const age = c.naissance ? Math.floor((dateLocale(aujourdHui()) - dateLocale(c.naissance)) / 31557600000) : null;
   const infos = [c.sexe, age != null ? age + ' ans' : '', c.taille ? (c.taille / 100).toLocaleString('fr-BE') + ' m' : ''].filter(Boolean).join(' · ');
-  const r = rappels().slice(0, 4);
+  const plusieurs = (D.autres || []).length > 0;
+  const r = rappels().slice(0, plusieurs ? 6 : 4);
   $('#ecurie-contenu').innerHTML = `
   <a class="plaque" href="#" id="vers-fiche">
     <div class="avatar">${c.photo ? `<img src="${esc(c.photo)}" alt="">` : fer(64)}</div>
@@ -202,13 +207,13 @@ function rendreEcurie() {
       <a href="#" data-va="carnet" data-sous="travail" class="tuile" style="background-image:url(img/tuile-soins.jpg)"><span>Soins</span></a>
     </div></div>
   <div class="section"><h2>À ne pas oublier</h2>
-    <div class="liste">${r.length ? r.map((x, i) => `<div><span>${esc(x.titre)}</span><span style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;font-weight:600;color:${joursAvant(x.date) <= 7 ? '#a35d00' : 'var(--doux)'}">${quand(x.date)}</span><button class="suppr" data-eagenda="${i}" aria-label="Ajouter à mon agenda" style="font-size:18px">📅</button></span></div>`).join('') : '<div><span class="petit">Aucun rendez-vous. Ajoute les soins dans le Carnet.</span></div>'}</div>
+    <div class="liste">${r.length ? r.map((x, i) => `<div><span><b style="color:var(--cuir)">${esc(x.nom)}</b> · ${esc(x.titre)}</span><span style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;font-weight:600;color:${joursAvant(x.date) <= 7 ? '#a35d00' : 'var(--doux)'}">${quand(x.date)}</span><button class="suppr" data-eagenda="${i}" aria-label="Ajouter à mon agenda" style="font-size:18px">📅</button></span></div>`).join('') : '<div><span class="petit">Aucun rendez-vous. Ajoute les soins dans le Carnet.</span></div>'}</div>
     ${boutonRappels()}
   </div>
   <p style="margin:6px 0 18px;text-align:center;font-size:12px;letter-spacing:.3px;color:var(--doux)">Tagada · © Ducoeur J.</p>`;
   $('#vers-fiche').onclick = e => { e.preventDefault(); aller('carnet', 'fiche'); };
   const br = $('#e-rappels'); if (br) br.onclick = activerRappels;
-  $$('[data-eagenda]').forEach(b => b.onclick = () => { const x = r[+b.dataset.eagenda]; if (x) ajouterAgenda(x.titre + ' – ' + nomCheval(), x.date, ''); });
+  $$('[data-eagenda]').forEach(b => b.onclick = () => { const x = r[+b.dataset.eagenda]; if (x) ajouterAgenda(x.titre + ' – ' + x.nom, x.date, ''); });
   lierChevaux($('#ecurie-contenu'));
   $$('[data-va]', $('#ecurie-contenu')).forEach(a => a.onclick = e => { e.preventDefault(); aller(a.dataset.va, a.dataset.sous); });
 }

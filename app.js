@@ -40,7 +40,7 @@ function distanceGPS(a, b) { const R = 6371000, r = Math.PI / 180; const dLat = 
 const VIDE = {
   version: 1,
   cavalier: { poids: 75, urgence: '', urgenceNom: '' },
-  cheval: { nom: '', race: '', sexe: '', naissance: '', taille: '', poids: '', robe: '', puce: '', proprio: '', proprioTel: '', photo: '', vaccin: '', vaccinProchain: '', vermifuge: '', vermifugeProchain: '', vermifugeMarque: '', vermifugeMarquePrec: '', veto: '', marechal: '' },
+  cheval: { nom: '', race: '', sexe: '', naissance: '', taille: '', poids: '', robe: '', puce: '', proprio: '', proprioTel: '', photo: '', vaccin: '', vaccinProchain: '', vermifuge: '', vermifugeProchain: '', vermifugeMarque: '', vermifugeMarquePrec: '', veto: '', vetoTel: '', marechal: '', marechalTel: '' },
   reprise: { actif: false, debut: '', semaines: 6, consigne: '' },
   soins: [], sorties: [], parcours: [], concours: [], itineraires: [], autres: [],
   reglages: { foulee: 3.5, arene: { l: 60, h: 40 } }
@@ -994,6 +994,16 @@ function champ(lib, cle, obj, opt = {}) {
   const v = obj[cle] == null ? '' : obj[cle];
   return `<label class="champ">${esc(lib)}<input data-obj="${opt.obj || 'cheval'}" data-cle="${cle}" type="${opt.type || 'text'}" ${opt.mode ? `inputmode="${opt.mode}"` : ''} value="${esc(v)}" placeholder="${esc(opt.ph || '')}"></label>`;
 }
+// Un professionnel : nom et prénom sur toute la largeur, téléphone en dessous, bouton pour appeler.
+function proHTML(lib, cle, c) {
+  const tel = (c[cle + 'Tel'] || '').trim();
+  return `<div style="display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:12px;background:rgba(0,0,0,.04)">
+    <b>${esc(lib)}</b>
+    ${champ('Nom et prénom', cle, c, { ph: 'ex. Dr Jean Dupont' })}
+    ${champ('Téléphone', cle + 'Tel', c, { type: 'tel', ph: '04xx xx xx xx' })}
+    ${tel ? `<a class="btn contour" style="font-size:15px;text-align:center;text-decoration:none" href="tel:${esc(tel.replace(/[^0-9+]/g, ''))}">📞 Appeler ${esc(c[cle] || lib)}</a>` : ''}
+  </div>`;
+}
 function rendreCarnet() {
   const el = $('#ecran-carnet');
   el.innerHTML = `<div class="entete bandeau" style="--photo:url(img/entete-carnet.jpg)"><div class="sur">Carnet de ${esc(nomCheval())}</div><h1>${C.vue === 'fiche' ? 'Fiche du cheval' : 'Travail et soins'}</h1>
@@ -1021,7 +1031,8 @@ function vueFiche() {
       <div>${champ('Marque du dernier vermifuge', 'vermifugeMarque', c, { ph: 'ex. Equest Pramox' })}${c.vermifugeMarquePrec ? `<div class="petit" style="margin-top:4px">Fois d'avant : <b>${esc(c.vermifugeMarquePrec)}</b></div>` : ''}</div><div></div></div>
     <p style="margin:0;padding:8px 10px;border-radius:10px;background:#fff4c2;color:#6b4e00;font-size:13px;line-height:1.4">💡 <b>Conseil des vétérinaires :</b> change de vermifuge d'une fois à l'autre (une autre <b>molécule</b>, pas seulement une autre marque), pour que les vers ne s'y habituent pas. En général, on vermifuge <b>tous les 6 mois</b>. Ton vétérinaire peut aussi te conseiller une analyse de crottin avant de vermifuger.</p>
     <h2 style="margin:4px 0 0">Professionnels</h2>
-    <div class="rang r2">${champ('Vétérinaire', 'veto', c, { ph: 'nom et téléphone' })}${champ('Maréchal-ferrant', 'marechal', c, { ph: 'nom et téléphone' })}</div>
+    ${proHTML('Vétérinaire', 'veto', c)}
+    ${proHTML('Maréchal-ferrant', 'marechal', c)}
     <h2 style="margin:4px 0 0">Toi, le cavalier</h2>
     <div class="rang r2">${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}${champ('Contact d\'urgence : nom', 'urgenceNom', k, { obj: 'cavalier' })}</div>
     ${champ('Contact d\'urgence : téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}
@@ -1048,7 +1059,7 @@ function vueFiche() {
       }
       c0.vermifuge = v; sauver(); toast('Enregistré · prochain vermifuge proposé dans 6 mois'); rendreCarnet(); return;
     }
-    D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré');
+    D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré'); if (/^(veto|marechal)Tel$/.test(i.dataset.cle)) vueFiche();
   });
   $('#c-photo').onclick = () => $('#fichier-photo').click();
   const sc = $('#c-supcheval'); if (sc) sc.onclick = supprimerCheval;

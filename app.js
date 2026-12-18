@@ -538,7 +538,13 @@ function enregistrerFichier(nom, contenu, type) {
 function detecterChute(m, t) {
   if (B.etat !== 'route' || !D.cavalier.urgence) return;
   if ((B.vitesse || 0) > 1.1) B.bougeT = t;                       // on avançait (plus de 4 km/h)
-  const bougeait = B.bougeT && t - B.bougeT < 15000;
+  /* Agitation juste avant le choc (cheval qui se cabre, qui saute de côté…) : même à l'arrêt, ça compte. */
+  let agite = false;
+  if (m > 35) {
+    const av = M.buf.filter(x => x.t < t - 300 && x.t > t - 4000).map(x => x.m);
+    if (av.length > 10) { const moy = av.reduce((a, b) => a + b, 0) / av.length; agite = Math.sqrt(av.reduce((a, b) => a + (b - moy) * (b - moy), 0) / av.length) > 2.5; }
+  }
+  const bougeait = (B.bougeT && t - B.bougeT < 15000) || agite;
   if (!B.chute && (m > 60 || (m > 35 && bougeait))) B.chute = { t };
   if (B.chute && !B.chute.alerte && t - B.chute.t > 20000) {
     const mv = analyseMouvement();

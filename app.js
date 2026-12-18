@@ -54,7 +54,7 @@ function charger() {
   for (const k of ['cavalier', 'cheval', 'reprise', 'reglages']) D[k] = Object.assign({}, VIDE[k], D[k] || {});
   if (!Array.isArray(D.autres)) D.autres = [];
 }
-function sauver() { try { localStorage.setItem(CLE, JSON.stringify(D)); } catch (e) { toast('Mémoire pleine : la sauvegarde a échoué.'); } }
+function sauver() { try { localStorage.setItem(CLE, JSON.stringify(D)); } catch (e) { toast('Mémoire pleine : la sauvegarde a échoué.'); } if (typeof planifierCloud === 'function') planifierCloud(); }
 const nomCheval = () => D.cheval.nom || 'ton cheval';
 
 
@@ -970,10 +970,12 @@ function vueFiche() {
     <button class="btn contour" id="c-codepoche" style="font-size:15px">Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
     ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}
     <div class="rang r2"><button class="btn contour" id="c-export" style="font-size:15px">Sauvegarder mes données</button><button class="btn contour" id="c-import" style="font-size:15px">Restaurer</button></div>
+    <div id="c-compte">${compteHTML()}</div>
     <button class="btn contour" id="c-ident" style="font-size:15px">Mon identifiant Tagada${estAdmin() ? ' (administrateur ✓)' : ''}</button>
     <p class="petit" style="margin:0">Tagada · © Ducoeur J.</p>
   </div>`;
   const ci = $('#c-ident'); if (ci) ci.onclick = montrerIdentifiant;
+  lierCompte();
   $$('#c-contenu [data-cle]').forEach(i => i.onchange = () => { let v = i.value; if (i.dataset.cle === 'poids' && i.dataset.obj === 'cavalier') v = parseFloat(v.replace(',', '.')) || 75; D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré'); });
   $('#c-photo').onclick = () => $('#fichier-photo').click();
   const sc = $('#c-supcheval'); if (sc) sc.onclick = supprimerCheval;
@@ -1382,6 +1384,130 @@ function majCoucheMembres() {
   });
 }
 
+/* ---------- COMPTE ET SAUVEGARDE EN LIGNE ----------
+   Un compte (e-mail + mot de passe) garde toutes les données en ligne : rien n'est perdu si on efface
+   le téléphone, et on les retrouve sur un autre appareil. Le compte garde le même identifiant. */
+const CLOUD = { minuterie: null, enCours: false, derniere: 0 };
+const compteActif = () => !!(F.auth && F.auth.currentUser && !F.auth.currentUser.isAnonymous);
+function compteHTML() {
+  const c = D.reglages.compte;
+  if (c && c.email) {
+    const quandMaj = D.reglages.cloudMaj ? ilYa(D.reglages.cloudMaj) : 'pas encore';
+    return `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
+      <div><b>☁️ Sauvegarde en ligne : activée</b><br><span class="petit">Compte : ${esc(c.email)} · dernière sauvegarde : ${quandMaj}</span></div>
+      <div class="rang r2"><button class="btn laiton" id="cp-sauve" style="height:44px;font-size:14px">Sauvegarder maintenant</button><button class="btn contour" id="cp-deco" style="height:44px;font-size:14px">Se déconnecter</button></div></div>`;
+  }
+  return `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
+    <div><b>☁️ Sauvegarde en ligne</b><br><span class="petit">Crée un compte avec ton e-mail : tes chevaux, soins et balades seront sauvegardés automatiquement, et tu les retrouves même si tu changes de téléphone.</span></div>
+    <div class="rang r2"><button class="btn foret" id="cp-creer" style="height:44px;font-size:14px">Créer mon compte</button><button class="btn contour" id="cp-connex" style="height:44px;font-size:14px">J'ai déjà un compte</button></div></div>`;
+}
+function lierCompte() {
+  const b = id => document.getElementById(id);
+  if (b('cp-creer')) b('cp-creer').onclick = () => formulaireCompte('creer');
+  if (b('cp-connex')) b('cp-connex').onclick = () => formulaireCompte('connexion');
+  if (b('cp-sauve')) b('cp-sauve').onclick = () => sauvegardeCloud(true);
+  if (b('cp-deco')) b('cp-deco').onclick = () => confirmer('Se déconnecter ? Les données restent sur ce téléphone, mais ne seront plus sauvegardées en ligne.', () => {
+    const fb = window.TagadaFirebase; delete D.reglages.compte; sauver();
+    fb.signOut(F.auth).catch(() => {}).then(() => { toast('Déconnecté'); rafraichirCompte(); });
+  }, 'Se déconnecter');
+}
+function rafraichirCompte() { const el = document.getElementById('c-compte'); if (el) { el.innerHTML = compteHTML(); lierCompte(); } }
+function messageErreurCompte(e) {
+  const c = (e && e.code) || '';
+  if (c.includes('email-already-in-use') || c.includes('credential-already-in-use')) return 'Ce compte existe déjà : utilise « J\'ai déjà un compte ».';
+  if (c.includes('invalid-email')) return 'Cette adresse e-mail n\'est pas valable.';
+  if (c.includes('weak-password')) return 'Mot de passe trop court : au moins 6 caractères.';
+  if (c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found')) return 'E-mail ou mot de passe incorrect.';
+  if (c.includes('too-many-requests')) return 'Trop d\'essais : réessaie dans quelques minutes.';
+  if (c.includes('operation-not-allowed')) return 'Les comptes ne sont pas encore activés dans Firebase.';
+  if (c.includes('network')) return 'Pas de connexion internet.';
+  return 'Ça n\'a pas marché. Réessaie dans un moment.';
+}
+function formulaireCompte(mode) {
+  const creer = mode === 'creer';
+  fenetre(`<h2>${creer ? 'Créer mon compte' : 'Me connecter'}</h2>
+    <p class="petit" style="margin:0 0 8px">${creer ? 'Tes données actuelles seront sauvegardées en ligne sur ce compte.' : 'Tu retrouveras les données sauvegardées sur ce compte.'}</p>
+    <label class="champ">E-mail<input id="cpt-mail" type="email" autocomplete="email" inputmode="email"></label>
+    <label class="champ">Mot de passe${creer ? ' (6 caractères minimum)' : ''}<input id="cpt-mdp" type="password" autocomplete="${creer ? 'new-password' : 'current-password'}"></label>
+    <p id="cpt-err" style="color:#a3231a;margin:6px 0 0;font-weight:600"></p>
+    <div class="rang r2" style="margin-top:10px"><button class="btn contour" id="cpt-non">Annuler</button><button class="btn foret" id="cpt-oui">${creer ? 'Créer' : 'Se connecter'}</button></div>
+    ${creer ? '' : '<button class="btn contour" id="cpt-oubli" style="margin-top:8px;font-size:14px">Mot de passe oublié</button>'}`, bx => {
+    const err = t => { $('#cpt-err', bx).textContent = t; };
+    $('#cpt-non', bx).onclick = fermer;
+    const oubli = $('#cpt-oubli', bx);
+    if (oubli) oubli.onclick = () => {
+      const mail = $('#cpt-mail', bx).value.trim(); if (!mail) { err('Écris d\'abord ton e-mail.'); return; }
+      forumDemarrer().then(() => window.TagadaFirebase.sendPasswordResetEmail(F.auth, mail))
+        .then(() => err('Un e-mail pour changer ton mot de passe vient d\'être envoyé (regarde aussi les indésirables).'))
+        .catch(e => err(messageErreurCompte(e)));
+    };
+    $('#cpt-oui', bx).onclick = () => {
+      const mail = $('#cpt-mail', bx).value.trim(), mdp = $('#cpt-mdp', bx).value;
+      if (!mail || !mdp) { err('Remplis l\'e-mail et le mot de passe.'); return; }
+      err('Un instant…');
+      const fb = window.TagadaFirebase;
+      forumDemarrer().then(() => creer
+        ? fb.linkWithCredential(F.auth.currentUser, fb.EmailAuthProvider.credential(mail, mdp))
+        : fb.signInWithEmailAndPassword(F.auth, mail, mdp))
+        .then(r => {
+          F.uid = r.user.uid;
+          fermer();
+          if (creer) {
+            D.reglages.compte = { email: mail }; sauver(); sauvegardeCloud(true);
+            toast('Compte créé : tes données sont sauvegardées en ligne ✓');
+            rafraichirCompte();
+          } else {
+            D.reglages.compte = { email: mail };
+            recupererCloud();
+          }
+        }).catch(e => err(messageErreurCompte(e)));
+    };
+  });
+}
+function planifierCloud() {
+  if (!D || !D.reglages || !D.reglages.compte || !compteActif()) return;
+  clearTimeout(CLOUD.minuterie);
+  CLOUD.minuterie = setTimeout(() => sauvegardeCloud(false), 8000);
+}
+function sauvegardeCloud(manuel) {
+  if (!compteActif()) { if (manuel) toast('Connecte-toi d\'abord à ton compte.'); return Promise.resolve(); }
+  if (CLOUD.enCours) return Promise.resolve();
+  CLOUD.enCours = true;
+  const fb = window.TagadaFirebase, uid = F.auth.currentUser.uid;
+  const copie = JSON.parse(JSON.stringify(D)); delete copie.reglages.cloudMaj;
+  const texte = JSON.stringify(copie), TAILLE = 700000, morceaux = [];
+  for (let i = 0; i < texte.length; i += TAILLE) morceaux.push(texte.slice(i, i + TAILLE));
+  const avant = D.reglages.cloudN || 0;
+  const lot = fb.writeBatch(F.db);
+  morceaux.forEach((t, i) => lot.set(fb.doc(F.db, 'sauvegardes', uid, 'morceaux', String(i)), { t }));
+  for (let i = morceaux.length; i < avant; i++) lot.delete(fb.doc(F.db, 'sauvegardes', uid, 'morceaux', String(i)));
+  lot.set(fb.doc(F.db, 'sauvegardes', uid), { n: morceaux.length, maj: fb.serverTimestamp(), v: 1 });
+  return lot.commit().then(() => {
+    D.reglages.cloudN = morceaux.length; D.reglages.cloudMaj = Date.now();
+    try { localStorage.setItem(CLE, JSON.stringify(D)); } catch (e) {}
+    if (manuel) toast('Sauvegardé en ligne ✓');
+    rafraichirCompte();
+  }).catch(() => { if (manuel) toast('Sauvegarde en ligne impossible pour l\'instant.'); })
+    .then(() => { CLOUD.enCours = false; });
+}
+function recupererCloud() {
+  const fb = window.TagadaFirebase, uid = F.auth.currentUser.uid;
+  fb.getDoc(fb.doc(F.db, 'sauvegardes', uid)).then(t => {
+    if (!t.exists()) { sauver(); sauvegardeCloud(false); toast('Connecté. Pas encore de sauvegarde : celle de ce téléphone est envoyée.'); rafraichirCompte(); return; }
+    const n = t.data().n || 0, maj = t.data().maj;
+    return Promise.all(Array.from({ length: n }, (_, i) => fb.getDoc(fb.doc(F.db, 'sauvegardes', uid, 'morceaux', String(i)))))
+      .then(parts => {
+        const texte = parts.map(p => (p.exists() && p.data().t) || '').join('');
+        const x = JSON.parse(texte);
+        confirmer(`Récupérer ta sauvegarde en ligne${maj && maj.toDate ? ' du ' + maj.toDate().toLocaleDateString('fr-BE') : ''} ? Elle remplacera les données actuelles de ce téléphone.`, () => {
+          x.reglages = Object.assign({}, x.reglages, { compte: D.reglages.compte, cloudN: n, cloudMaj: Date.now() });
+          localStorage.setItem(CLE, JSON.stringify(x)); charger();
+          toast('Tes données sont de retour ✓'); aller('ecurie');
+        }, 'Récupérer');
+      });
+  }).catch(() => toast('Impossible de lire la sauvegarde en ligne pour l\'instant.')).then(() => rafraichirCompte());
+}
+
 /* ---------- ADMINISTRATEUR : seul lui peut retirer un parcours partagé ----------
    Mets ici ton identifiant Tagada (Carnet › Mon identifiant Tagada). */
 const ADMIN_UIDS = ['dminqU19Z9cI0NGh9fJeWHfZZHe2'];   // Jérémy (administrateur)
@@ -1753,6 +1879,7 @@ navigator.storage?.persist?.().catch(() => {});
 charger();
 aller('ecurie');
 setTimeout(() => verifierRappels(), 2500);
+if (D.reglages.compte) setTimeout(() => forumDemarrer().catch(() => {}), 1500);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) verifierRappels(); });
 /* Vidéo du cheval à l'accueil : immobile si le téléphone demande moins d'animations. */
 { const v = $('#video-cheval'), mq = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)');

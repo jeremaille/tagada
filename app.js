@@ -391,7 +391,12 @@ function panneauBalade() {
   $('#b-sos').onclick = () => confirmer('Envoyer un SMS d\'alerte avec ta position ?', envoyerSOS, 'Envoyer');
   majBalade();
 }
-function demarrerBalade() { if (P.guide) demanderBoussole(); autoriserMouvement().then(demarrerBaladeSuite); }
+function demarrerBalade() {
+  if (P.guide) demanderBoussole();
+  preparerSon();
+  try { if (D.cavalier.urgence && natif && natif.demanderPermissionSMS) natif.demanderPermissionSMS(); } catch (e) {}
+  autoriserMouvement().then(demarrerBaladeSuite);
+}
 function demarrerBaladeSuite() {
   if (!navigator.geolocation) { toast('Le GPS n\'est pas disponible sur ce téléphone.'); return; }
   B.s = nouvelleSortie(); P.hors = 0; P.alerte = false; P.arrive = false; P.rejoint = false; P.sensOk = false; P.dernierLL = null; P.capMarche = null; B.etat = 'route'; B.derniere = null; B.vitesse = null; B.suivre = true;
@@ -528,10 +533,13 @@ function enregistrerFichier(nom, contenu, type) {
     setTimeout(() => URL.revokeObjectURL(url), 4000); toast('Fichier téléchargé : ' + nom);
   } catch (e) { toast('Impossible d\'enregistrer le fichier.'); }
 }
-/* Chute : un choc fort puis plus aucun mouvement pendant 20 secondes. */
+/* Chute : un choc fort, alors que le cavalier avançait (ou un choc très violent),
+   puis plus aucun mouvement pendant 20 secondes. */
 function detecterChute(m, t) {
   if (B.etat !== 'route' || !D.cavalier.urgence) return;
-  if (m > 35 && !B.chute) B.chute = { t };
+  if ((B.vitesse || 0) > 1.1) B.bougeT = t;                       // on avançait (plus de 4 km/h)
+  const bougeait = B.bougeT && t - B.bougeT < 15000;
+  if (!B.chute && (m > 60 || (m > 35 && bougeait))) B.chute = { t };
   if (B.chute && !B.chute.alerte && t - B.chute.t > 20000) {
     const mv = analyseMouvement();
     if (mv.ok && mv.std < 0.35 && (B.vitesse || 0) < 0.5) alerteChute(); else B.chute = null;
@@ -539,19 +547,59 @@ function detecterChute(m, t) {
 }
 function alerteChute() {
   B.chute.alerte = true; let n = 30;
-  fenetre(`<h1>Tout va bien ?</h1><p>Une chute a peut-être été détectée. Sans réponse, le SMS d'alerte s'ouvrira pour ${esc(D.cavalier.urgenceNom || D.cavalier.urgence)} dans <b id="f-n">30</b> secondes.</p>
-    <div class="rang r2"><button class="btn foret" id="f-ok">Oui, ça va</button><button class="btn rouge" id="f-sos">Alerter</button></div>`, b => {
-    const iv = setInterval(() => { n--; const e = $('#f-n'); if (e) e.textContent = n; if (n <= 0) { clearInterval(iv); fermer(); envoyerSOS(); B.chute = null; } }, 1000);
-    $('#f-ok', b).onclick = () => { clearInterval(iv); fermer(); B.chute = null; };
-    $('#f-sos', b).onclick = () => { clearInterval(iv); fermer(); envoyerSOS(); B.chute = null; };
+  const auto = !!(natif && natif.envoyerSMS);
+  fenetre(`<h1>Tout va bien ?</h1><p>Une chute a peut-être été détectée. Sans réponse, ${auto ? 'le SMS d\'alerte sera <b>envoyé automatiquement</b>' : 'le SMS d\'alerte s\'ouvrira'} pour ${esc(D.cavalier.urgenceNom || D.cavalier.urgence)} dans <b id="f-n" style="font-size:28px">30</b> secondes.</p>
+    <div class="rang r2"><button class="btn foret" id="f-ok" style="height:64px;font-size:20px">Oui, ça va</button><button class="btn rouge" id="f-sos" style="height:64px;font-size:20px">Alerter</button></div>`, b => {
+    alarme(true);
+    const stop = () => { clearInterval(iv); alarme(false); fermer(); B.chute = null; };
+    const iv = setInterval(() => { n--; const e = $('#f-n'); if (e) e.textContent = n; if (n <= 0) { stop(); envoyerSOS(); } }, 1000);
+    $('#f-ok', b).onclick = stop;
+    $('#f-sos', b).onclick = () => { stop(); envoyerSOS(); };
   });
+}
+/* Alarme sonore forte et vibrations pendant le compte à rebours (entendue même téléphone en poche). */
+function preparerSon() {
+  try { if (!B.audio) B.audio = new (window.AudioContext || window.webkitAudioContext)(); if (B.audio.state === 'suspended') B.audio.resume(); } catch (e) {}
+}
+function alarme(on) {
+  clearInterval(B.alarmeIv); B.alarmeIv = null;
+  try { navigator.vibrate && navigator.vibrate(on ? [600, 300, 600, 300, 600] : 0); } catch (e) {}
+  if (!on) return;
+  preparerSon();
+  const bip = () => {
+    try {
+      const ctx = B.audio; if (!ctx) return;
+      [0, 0.35].forEach((dec, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'square'; o.frequency.value = i ? 1400 : 1000;
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + dec); g.gain.exponentialRampToValueAtTime(0.9, ctx.currentTime + dec + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dec + 0.3);
+        o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + dec); o.stop(ctx.currentTime + dec + 0.32);
+      });
+    } catch (e) {}
+    try { navigator.vibrate && navigator.vibrate([600, 300]); } catch (e) {}
+  };
+  bip(); B.alarmeIv = setInterval(bip, 1000);
 }
 function envoyerSOS() {
   const num = (D.cavalier.urgence || '').replace(/[^\d+]/g, '');
   if (!num) { toast('Ajoute un contact d\'urgence dans le Carnet (onglet Fiche).'); aller('carnet', 'fiche'); return; }
   const ll = B.point && B.point.getLatLng();
   const pos = ll && ll.lat ? ` Ma position : https://maps.google.com/?q=${ll.lat.toFixed(5)},${ll.lng.toFixed(5)}` : '';
-  location.href = 'sms:' + num + (/iPhone|iPad|iPod/.test(navigator.userAgent) ? '&body=' : '?body=') + encodeURIComponent('Alerte Tagada : j\'ai besoin d\'aide pendant ma balade à cheval.' + pos);
+  const texte = 'Alerte Tagada : j\'ai besoin d\'aide pendant ma balade à cheval.' + pos;
+  /* Application Android : le SMS part tout seul, sans toucher l'écran (réseau téléphone, même sans internet). */
+  let parti = false;
+  try { if (natif && natif.envoyerSMS) parti = natif.envoyerSMS(num, texte); } catch (e) {}
+  if (parti) {
+    fenetre(`<h1>SMS d'alerte envoyé</h1><p>Le message avec ta position a été envoyé à <b>${esc(D.cavalier.urgenceNom || D.cavalier.urgence)}</b>.</p>
+      <button class="btn rouge" id="s-appel" style="height:56px;font-size:18px">📞 Appeler ${esc(D.cavalier.urgenceNom || 'le contact')}</button>
+      <button class="btn contour" id="s-ok" style="margin-top:8px">Fermer</button>`, b => {
+      $('#s-appel', b).onclick = () => { location.href = 'tel:' + num; };
+      $('#s-ok', b).onclick = fermer;
+    });
+    return;
+  }
+  location.href = 'sms:' + num + (/iPhone|iPad|iPod/.test(navigator.userAgent) ? '&body=' : '?body=') + encodeURIComponent(texte);
 }
 
 /* ---------- PARCOURS : enregistrer, suivre comme un GPS, partager ---------- */
@@ -967,7 +1015,7 @@ function vueFiche() {
     <h2 style="margin:4px 0 0">Toi, le cavalier</h2>
     <div class="rang r2">${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}${champ('Contact d\'urgence : nom', 'urgenceNom', k, { obj: 'cavalier' })}</div>
     ${champ('Contact d\'urgence : téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}
-    <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, l'application te demande si tout va bien, puis prépare un SMS avec ta position.</p>
+    <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, une alarme sonne et l'application te demande si tout va bien. Sans réponse après 30 secondes, le SMS avec ta position part tout seul dans l'application Android ; sur iPhone et sur le site, il s'ouvre et il faut appuyer sur Envoyer.</p>
     <h2 style="margin:4px 0 0">Sauvegarde</h2>
     <button class="btn contour" id="c-codepoche" style="font-size:15px">Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
     ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}

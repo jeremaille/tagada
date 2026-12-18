@@ -47,6 +47,8 @@ const VIDE = {
 };
 let D;
 function charger() {
+  /* Application Android : à la première ouverture, on reprend les données de l'ancienne version. */
+  try { if (!localStorage.getItem(CLE) && natif && natif.recupererAnciennes) { const a = natif.recupererAnciennes(); if (a && a.length > 2) localStorage.setItem(CLE, a); } } catch (e) {}
   try { D = JSON.parse(localStorage.getItem(CLE)) || null; } catch (e) { D = null; }
   D = Object.assign(JSON.parse(JSON.stringify(VIDE)), D || {});
   for (const k of ['cavalier', 'cheval', 'reprise', 'reglages']) D[k] = Object.assign({}, VIDE[k], D[k] || {});
@@ -1744,10 +1746,9 @@ function rendrePistes() {
 }
 
 /* ---------- Version site internet ---------- */
-if (!natif) {
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  navigator.storage?.persist?.().catch(() => {});
-}
+/* Mise en cache pour fonctionner sans réseau : sur le site, et aussi dans l'application Android qui affiche le site. */
+if ('serviceWorker' in navigator && location.hostname !== 'appassets.androidplatform.net' && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+navigator.storage?.persist?.().catch(() => {});
 /* ---------- Démarrage ---------- */
 charger();
 aller('ecurie');

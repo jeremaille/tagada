@@ -1,5 +1,5 @@
 /* Tagada – service worker du site : l'application s'ouvre même sans réseau. */
-const VERSION = 'tagada-site-v4';
+const VERSION = 'tagada-site-v5';
 const FICHIERS = [
   './',
   'app.css',
@@ -8,6 +8,7 @@ const FICHIERS = [
   'fonts/archivo-latin-800-normal.woff2',
   'fonts/inter-latin-400-normal.woff2',
   'fonts/inter-latin-600-normal.woff2',
+  'fonts/rye-latin-400-normal.woff2',
   'icones/apple-touch-icon.png',
   'icones/icone-192.png',
   'icones/icone-512.png',
@@ -41,7 +42,8 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const r = e.request, u = new URL(r.url);
   if (r.method !== 'GET' || u.origin !== location.origin) return;   // cartes et Firebase : gérés ailleurs
-  // Réseau d'abord (pour recevoir les mises à jour), sinon la copie gardée.
-  e.respondWith(fetch(r).then(rep => { if (rep.ok) { const c = rep.clone(); caches.open(VERSION).then(x => x.put(r, c)); } return rep; })
+  // Réseau d'abord, en redemandant toujours au serveur s'il y a du nouveau (« no-cache »),
+  // pour que les mises à jour arrivent tout de suite ; sinon la copie gardée.
+  e.respondWith(fetch(r.mode === 'navigate' ? r.url : r, { cache: 'no-cache' }).then(rep => { if (rep.ok) { const c = rep.clone(); caches.open(VERSION).then(x => x.put(r, c)); } return rep; })
     .catch(() => caches.match(r, { ignoreSearch: true }).then(m => m || caches.match('./index.html'))));
 });

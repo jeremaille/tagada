@@ -1510,7 +1510,7 @@ function recupererCloud() {
 
 /* ---------- ADMINISTRATEUR : seul lui peut retirer un parcours partagé ----------
    Mets ici ton identifiant Tagada (Carnet › Mon identifiant Tagada). */
-const ADMIN_UIDS = ['dminqU19Z9cI0NGh9fJeWHfZZHe2'];   // Jérémy (administrateur)
+const ADMIN_UIDS = ['dminqU19Z9cI0NGh9fJeWHfZZHe2', 'c1RXBDgHovTaMgB485XSkgwBS8t2'];   // Jérémy (administrateur)
 const estAdmin = () => !!F.uid && ADMIN_UIDS.includes(F.uid);
 function confirmerPartage(it) {
   fenetre(`<h2>Partager ce parcours ?</h2>

@@ -40,7 +40,7 @@ function distanceGPS(a, b) { const R = 6371000, r = Math.PI / 180; const dLat = 
 const VIDE = {
   version: 1,
   cavalier: { poids: 75, urgence: '', urgenceNom: '' },
-  cheval: { nom: '', race: '', sexe: '', naissance: '', taille: '', poids: '', robe: '', puce: '', proprio: '', proprioTel: '', photo: '', vaccin: '', vaccinProchain: '', vermifuge: '', vermifugeProchain: '', veto: '', marechal: '' },
+  cheval: { nom: '', race: '', sexe: '', naissance: '', taille: '', poids: '', robe: '', puce: '', proprio: '', proprioTel: '', photo: '', vaccin: '', vaccinProchain: '', vermifuge: '', vermifugeProchain: '', vermifugeMarque: '', vermifugeMarquePrec: '', veto: '', marechal: '' },
   reprise: { actif: false, debut: '', semaines: 6, consigne: '' },
   soins: [], sorties: [], parcours: [], concours: [], itineraires: [], autres: [],
   reglages: { foulee: 3.5, arene: { l: 60, h: 40 } }
@@ -959,7 +959,9 @@ function vueFiche() {
     <div class="rang r2">${champ('Nom et prénom', 'proprio', c)}${champ('Téléphone', 'proprioTel', c, { type: 'tel' })}</div>
     <h2 style="margin:4px 0 0">Vaccins et vermifuge</h2>
     <div class="rang r2">${champ('Dernier vaccin', 'vaccin', c, { type: 'date' })}${champ('Prochain rappel', 'vaccinProchain', c, { type: 'date' })}
-      ${champ('Dernier vermifuge', 'vermifuge', c, { type: 'date' })}${champ('Prochain vermifuge', 'vermifugeProchain', c, { type: 'date' })}</div>
+      ${champ('Dernier vermifuge', 'vermifuge', c, { type: 'date' })}${champ('Prochain vermifuge', 'vermifugeProchain', c, { type: 'date' })}
+      <div>${champ('Marque du dernier vermifuge', 'vermifugeMarque', c, { ph: 'ex. Equest Pramox' })}${c.vermifugeMarquePrec ? `<div class="petit" style="margin-top:4px">Fois d'avant : <b>${esc(c.vermifugeMarquePrec)}</b></div>` : ''}</div><div></div></div>
+    <p style="margin:0;padding:8px 10px;border-radius:10px;background:#fff4c2;color:#6b4e00;font-size:13px;line-height:1.4">💡 <b>Conseil des vétérinaires :</b> change de vermifuge d'une fois à l'autre (une autre <b>molécule</b>, pas seulement une autre marque), pour que les vers ne s'y habituent pas. En général, on vermifuge <b>tous les 6 mois</b>. Ton vétérinaire peut aussi te conseiller une analyse de crottin avant de vermifuger.</p>
     <h2 style="margin:4px 0 0">Professionnels</h2>
     <div class="rang r2">${champ('Vétérinaire', 'veto', c, { ph: 'nom et téléphone' })}${champ('Maréchal-ferrant', 'marechal', c, { ph: 'nom et téléphone' })}</div>
     <h2 style="margin:4px 0 0">Toi, le cavalier</h2>
@@ -976,7 +978,19 @@ function vueFiche() {
   </div>`;
   const ci = $('#c-ident'); if (ci) ci.onclick = montrerIdentifiant;
   lierCompte();
-  $$('#c-contenu [data-cle]').forEach(i => i.onchange = () => { let v = i.value; if (i.dataset.cle === 'poids' && i.dataset.obj === 'cavalier') v = parseFloat(v.replace(',', '.')) || 75; D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré'); });
+  $$('#c-contenu [data-cle]').forEach(i => i.onchange = () => {
+    let v = i.value; if (i.dataset.cle === 'poids' && i.dataset.obj === 'cavalier') v = parseFloat(v.replace(',', '.')) || 75;
+    const c0 = D.cheval;
+    if (i.dataset.obj === 'cheval' && i.dataset.cle === 'vermifuge' && v && v !== c0.vermifuge) {
+      /* Nouveau vermifuge : la marque d'avant est gardée pour mémoire, et le suivant est proposé 6 mois plus tard. */
+      if (c0.vermifugeMarque) { c0.vermifugeMarquePrec = c0.vermifugeMarque; c0.vermifugeMarque = ''; }
+      if (!c0.vermifugeProchain || c0.vermifugeProchain <= v) {
+        const d = new Date(v + 'T12:00:00'); d.setMonth(d.getMonth() + 6); c0.vermifugeProchain = d.toISOString().slice(0, 10);
+      }
+      c0.vermifuge = v; sauver(); toast('Enregistré · prochain vermifuge proposé dans 6 mois'); rendreCarnet(); return;
+    }
+    D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré');
+  });
   $('#c-photo').onclick = () => $('#fichier-photo').click();
   const sc = $('#c-supcheval'); if (sc) sc.onclick = supprimerCheval;
   $('#c-codepoche').onclick = () => choisirCodePoche(() => rendreCarnet());

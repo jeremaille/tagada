@@ -394,7 +394,6 @@ function panneauBalade() {
 function demarrerBalade() {
   if (P.guide) demanderBoussole();
   preparerSon();
-  try { if (D.cavalier.urgence && natif && natif.demanderPermissionSMS) natif.demanderPermissionSMS(); } catch (e) {}
   autoriserMouvement().then(demarrerBaladeSuite);
 }
 function demarrerBaladeSuite() {
@@ -553,7 +552,7 @@ function detecterChute(m, t) {
 }
 function alerteChute() {
   B.chute.alerte = true; let n = 30;
-  const auto = !!(natif && natif.envoyerSMS);
+  const auto = false;   /* envoi automatique abandonné : le SMS s'ouvre tout prêt */
   fenetre(`<h1>Tout va bien ?</h1><p>Une chute a peut-être été détectée. Sans réponse, ${auto ? 'le SMS d\'alerte sera <b>envoyé automatiquement</b>' : 'le SMS d\'alerte s\'ouvrira'} pour ${esc(D.cavalier.urgenceNom || D.cavalier.urgence)} dans <b id="f-n" style="font-size:28px">30</b> secondes.</p>
     <div class="rang r2"><button class="btn foret" id="f-ok" style="height:64px;font-size:20px">Oui, ça va</button><button class="btn rouge" id="f-sos" style="height:64px;font-size:20px">Alerter</button></div>`, b => {
     alarme(true);
@@ -1021,7 +1020,7 @@ function vueFiche() {
     <h2 style="margin:4px 0 0">Toi, le cavalier</h2>
     <div class="rang r2">${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}${champ('Contact d\'urgence : nom', 'urgenceNom', k, { obj: 'cavalier' })}</div>
     ${champ('Contact d\'urgence : téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}
-    <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, une alarme sonne et l'application te demande si tout va bien. Sans réponse après 30 secondes, le SMS avec ta position part tout seul dans l'application Android ; sur iPhone et sur le site, il s'ouvre et il faut appuyer sur Envoyer.</p>
+    <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, une alarme sonne et l'application te demande si tout va bien. Sans réponse après 30 secondes, le SMS avec ta position s'ouvre tout prêt : il suffit d'appuyer sur Envoyer.</p>
     <h2 style="margin:4px 0 0">Sauvegarde</h2>
     <button class="btn contour" id="c-codepoche" style="font-size:15px">Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
     ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}

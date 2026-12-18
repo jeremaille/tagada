@@ -1035,6 +1035,7 @@ function vueFiche() {
     <p class="petit" style="margin:0">Tagada · © Ducoeur J.</p>
   </div>`;
   const ci = $('#c-ident'); if (ci) ci.onclick = montrerIdentifiant;
+  const rz = $('#c-rzrec'); if (rz) rz.onclick = () => confirmer(`Remettre à zéro tous les records de ${nomCheval()} ? Ils repartiront de la prochaine balade.`, () => { delete D.cheval.records; sauver(); toast('Records remis à zéro'); rendreCarnet(); }, 'Remettre à zéro');
   lierCompte();
   $$('#c-contenu [data-cle]').forEach(i => i.onchange = () => {
     let v = i.value; if (i.dataset.cle === 'poids' && i.dataset.obj === 'cavalier') v = parseFloat(v.replace(',', '.')) || 75;
@@ -1619,7 +1620,8 @@ function recordsHTML() {
   const ligne = cle => `<div><span>${cle === 'max' ? '<b>' + NOMS_RECORD[cle] + '</b>' : NOMS_RECORD[cle]}</span><span style="text-align:right">${r[cle] ? '<b>' + nb(r[cle].v, 1) + ' km/h</b><br><span class="petit">' + dateFr(r[cle].date) + '</span>' : '<span class="petit">pas encore</span>'}</span></div>`;
   return `<h2 style="margin:4px 0 0">🏆 Records de ${esc(nomCheval())}</h2>
     <div class="liste">${['max', 'galop', 'trot', 'pas'].map(ligne).join('')}</div>
-    <p class="petit" style="margin:0">Mis à jour automatiquement à la fin de chaque balade (GPS précis uniquement).</p>`;
+    <p class="petit" style="margin:0">Mis à jour automatiquement à la fin de chaque balade (GPS précis uniquement).</p>
+    ${Object.keys(r).length ? '<button class="btn contour" id="c-rzrec" style="height:42px;font-size:14px">Remettre les records à zéro</button>' : ''}`;
 }
 
 /* ---------- POINTS UTILES (repères partagés sur la carte) ---------- */

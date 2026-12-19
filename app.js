@@ -217,6 +217,12 @@ function rendreEcurie() {
   lierChevaux($('#ecurie-contenu'));
   $$('[data-va]', $('#ecurie-contenu')).forEach(a => a.onclick = e => { e.preventDefault(); aller(a.dataset.va, a.dataset.sous); });
 }
+// Photo du cheval choisi s'il en a une ; sinon le fer à cheval par défaut.
+function photoCheval(t) {
+  const ph = D.cheval && D.cheval.photo;
+  if (!ph) return fer(t);
+  return `<img src="${esc(ph)}" alt="${esc(nomCheval())}" width="${t}" height="${t}" style="width:${t}px;height:${t}px;border-radius:50%;object-fit:cover;flex:none;border:3px solid #f0c14b;box-shadow:0 2px 8px rgba(0,0,0,.35)">`;
+}
 function fer(t) { return `<img src="img/fer.jpg" alt="" width="${t}" height="${t}" style="width:${t}px;height:${t}px;border-radius:50%;object-fit:cover;flex:none;box-shadow:0 2px 8px rgba(0,0,0,.35)">`; }
 
 /* ---------- Carte gardée en mémoire (pour les bois sans réseau) ----------
@@ -375,7 +381,7 @@ function panneauBalade() {
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px"><div>
         <div style="font-size:14px;color:#d7e6d3">Allure en ce moment</div>
         <div class="allure-grande" id="b-allure">${NOM_ALLURE[s.allure]}</div>
-        <div style="font-size:14px;color:#d7e6d3" id="b-cadence"></div></div>${fer(80)}</div></div>
+        <div style="font-size:14px;color:#d7e6d3" id="b-cadence"></div></div>${photoCheval(80)}</div></div>
     <div class="section" style="display:flex;flex-direction:column;gap:16px">
       <div id="b-gps" class="alerte" style="display:none"></div>
       ${P.guide ? `<div id="b-guide" class="alerte"><strong>${esc(P.guide.nom)}</strong> : en attente du GPS…</div>` : ''}

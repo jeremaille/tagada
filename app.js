@@ -440,6 +440,8 @@ function panneauBalade() {
       <div id="b-meteo" class="carte-blanche" style="font-size:15px">⛅ Météo : chargement…</div>
       <div id="b-voyant" class="voyant-gps"></div>
       <button class="btn foret" id="partir">Partir avec ${esc(nomCheval())}</button>
+      <label style="display:flex;gap:10px;align-items:center;font-size:15px"><input type="checkbox" id="p-voix" style="width:22px;height:22px" ${D.reglages.voix ? 'checked' : ''}> 🔊 Annonces vocales (virages, sortie du parcours)</label>
+      ${D.reglages.voix ? `<label style="display:flex;gap:10px;align-items:center;font-size:14px;margin-left:32px;margin-top:-6px"><input type="checkbox" id="p-voixkm" style="width:20px;height:20px" ${D.reglages.voixKm ? 'checked' : ''}> Bilan à chaque kilomètre</label>` : ''}
       <label style="display:flex;gap:10px;align-items:center;font-size:15px"><input type="checkbox" id="p-direct" style="width:22px;height:22px" ${D.reglages.directAuto ? 'checked' : ''}> 📍 Partager ma position en direct avec un proche</label>
       <div class="alerte"><strong>À cheval en forêt wallonne :</strong> routes et chemins (plus d'1 m de large) autorisés ; sentiers étroits interdits, sauf balisage spécial. En période de chasse, respectez les panneaux rouges.</div>
       <p class="petit" style="margin:0">Garde le téléphone dans une poche fermée ou une sacoche bien fixée : l'application reconnaît les allures grâce aux secousses. L'écran reste allumé pendant la balade (tu peux baisser la luminosité).</p>
@@ -455,6 +457,8 @@ function panneauBalade() {
       });
     };
     $('#p-direct').onchange = e => { D.reglages.directAuto = e.target.checked; sauver(); };
+    $('#p-voix').onchange = e => { D.reglages.voix = e.target.checked; sauver(); if (D.reglages.voix) parler('Annonces vocales activées.'); panneauBalade(); };
+    const vk = $('#p-voixkm'); if (vk) vk.onchange = e => { D.reglages.voixKm = e.target.checked; sauver(); };
     afficherMeteo();
     const gs = $('#g-stop'); if (gs) gs.onclick = arreterGuide;
     const gc = $('#g-choisir'); if (gc) gc.onclick = () => { if (!D.itineraires.length) { toast('Aucun parcours enregistré pour l\'instant.'); return; } aller('parcours'); };
@@ -499,7 +503,7 @@ function demarrerBalade() {
 function demarrerBaladeSuite() {
   if (!navigator.geolocation) { toast('Le GPS n\'est pas disponible sur ce téléphone.'); return; }
   veilleGPS(false); B.filtre = null;
-  B.s = nouvelleSortie(); P.hors = 0; P.alerte = false; P.arrive = false; P.rejoint = false; P.sensOk = false; P.dernierLL = null; P.capMarche = null; B.etat = 'route'; B.derniere = null; B.vitesse = null; B.suivre = true;
+  B.s = nouvelleSortie(); P.dits = {}; P.kmDit = 0; P.hors = 0; P.alerte = false; P.arrive = false; P.rejoint = false; P.sensOk = false; P.dernierLL = null; P.capMarche = null; B.etat = 'route'; B.derniere = null; B.vitesse = null; B.suivre = true;
   if (B.trace) B.trace.setLatLngs([]);
   Ecran.garder(true);
   demarrerMouvement();
@@ -549,6 +553,8 @@ function surPosition(p) {
     if (dt > 0) { const v = c.speed != null && c.speed >= 0 ? c.speed : d / dt; B.vitesse = B.vitesse == null ? v : B.vitesse * 0.6 + v * 0.4; }
     if (d < 3) return;
     if (d / Math.max(dt, 1) < 20) B.s.distance += d;   // ignore les sauts GPS impossibles (> 70 km/h)
+    const kmFaits = Math.floor(B.s.distance / 1000);
+    if (D.reglages.voix && D.reglages.voixKm && kmFaits > (P.kmDit || 0)) { P.kmDit = kmFaits; const m = Math.round(B.s.duree / 60); parler(kmFaits + (kmFaits > 1 ? ' kilomètres' : ' kilomètre') + ', en ' + (m >= 60 ? Math.floor(m / 60) + ' heure ' + (m % 60 ? m % 60 + ' minutes' : '') : m + ' minutes') + '.'); }
   }
   B.derniere = { ll, t }; B.s.trace.push([+ll[0].toFixed(6), +ll[1].toFixed(6)]); B.trace.addLatLng(ll);
 }
@@ -1101,6 +1107,22 @@ function trouverVirages(tr, cumul) {
   }
   return res;
 }
+/* ---------- ANNONCES VOCALES (option) ----------
+   Crinière : voix d'Android (fiable, marche avec des écouteurs). Site : voix du navigateur. */
+function parler(t, forcer) {
+  if (!D.reglages.voix && !forcer) return;
+  try { if (natif && natif.parler && natif.parler(t)) return; } catch (e) {}
+  try { if (window.speechSynthesis) { const u = new SpeechSynthesisUtterance(t); u.lang = 'fr-FR'; u.rate = 1; speechSynthesis.cancel(); speechSynthesis.speak(u); } } catch (e) {}
+}
+function annoncerVirage(sAct) {
+  if (!D.reglages.voix || !P.sensOk || !P.virages) return;
+  const v = P.virages.find(x => x.s > sAct + 5); if (!v) return;
+  const d = v.s - sAct, dit = P.dits || (P.dits = {}), cle = Math.round(v.s);
+  const ordre = { gauche: 'tourne à gauche', droite: 'tourne à droite', demi: 'fais demi-tour' }[v.sens];
+  if (d <= 40) { if (!dit[cle + 'm']) { dit[cle + 'm'] = dit[cle + '2'] = dit[cle + '5'] = 1; parler(ordre.charAt(0).toUpperCase() + ordre.slice(1) + ' maintenant.'); } }
+  else if (d <= 220) { if (!dit[cle + '2']) { dit[cle + '2'] = dit[cle + '5'] = 1; parler('Dans ' + (d > 150 ? '200' : Math.round(d / 10) * 10) + ' mètres, ' + ordre + '.'); } }
+  else if (d <= 520 && d > 420) { if (!dit[cle + '5']) { dit[cle + '5'] = 1; parler('Dans 500 mètres, ' + ordre + '.'); } }
+}
 function texteVirage(sAct) {
   if (!P.sensOk || !P.virages) return '';
   const v = P.virages.find(x => x.s > sAct + 5);
@@ -1150,7 +1172,7 @@ function majGuide(ll, precision) {
     if (r.ecart <= 30 && precision <= 40) {
       P.rejoint = true; P.hors = 0; P.alerte = false; P.sensOk = false; effacerApproche();
       preparerBoucle(r); r = suiviGuide(ll); P.s0 = r.s;
-      toast('Tu es sur le parcours. Bonne balade !');
+      toast('Tu es sur le parcours. Bonne balade !'); parler('Tu es sur le parcours. Bonne balade !');
     } else {
       P.cible = r.proche;
       el.className = 'alerte';
@@ -1173,10 +1195,11 @@ function majGuide(ll, precision) {
 
   /* 3. Sur le parcours : alerte (vibration) seulement si l'on en sort. */
   if (precision <= 30) P.hors = r.ecart > 40 ? P.hors + 1 : 0;
-  if (P.hors >= 3 && !P.alerte) { P.alerte = true; try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {} }
-  if (P.alerte && r.ecart < 25) P.alerte = false;
-  if (P.sensOk && !P.arrive && r.reste < 30 && B.s && B.s.distance > 200) { P.arrive = true; toast('Arrivé au bout du parcours « ' + P.guide.nom + ' »'); }
+  if (P.hors >= 3 && !P.alerte) { P.alerte = true; try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {} parler('Attention, tu t\'écartes du parcours.'); }
+  if (P.alerte && r.ecart < 25) { P.alerte = false; parler('Tu es de retour sur le parcours.'); }
+  if (P.sensOk && !P.arrive && r.reste < 30 && B.s && B.s.distance > 200) { P.arrive = true; toast('Arrivé au bout du parcours « ' + P.guide.nom + ' »'); parler('Tu es arrivé au bout du parcours.'); }
   el.className = P.alerte ? 'danger' : 'alerte';
+  if (!P.alerte) annoncerVirage(r.s);
   if (P.alerte) {
     P.cible = r.proche;
     el.innerHTML = `<div style="display:flex;align-items:center;gap:14px">${boussoleHTML()}<div><strong>Tu t'écartes du parcours</strong><br>

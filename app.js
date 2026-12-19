@@ -504,7 +504,11 @@ function demarrerBaladeSuite() {
   Ecran.garder(true);
   demarrerMouvement();
   M.surPic = detecterChute;
-  B.watch = navigator.geolocation.watchPosition(surPosition, err => { const g = $('#b-gps'); if (g) { g.style.display = 'block'; g.textContent = err.code === 1 ? (aideLocalisation(), 'Autorise la localisation pour Tagada (voir les explications).') : 'Recherche du signal GPS…'; } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+  /* Application Android : c'est le service de Crinière qui suit le GPS (il continue téléphone verrouillé).
+     Le site vient chercher les positions chaque seconde, y compris celles reçues pendant le verrouillage. */
+  let gpsNatif = false; try { gpsNatif = !!(natif && natif.demarrerGPS && natif.demarrerGPS()); } catch (e) {}
+  if (gpsNatif) { B.watch = 'natif'; B.dernierNatif = Date.now(); B.pollNatif = setInterval(lirePositionsNatives, 1000); }
+  else B.watch = navigator.geolocation.watchPosition(surPosition, err => { const g = $('#b-gps'); if (g) { g.style.display = 'block'; g.textContent = err.code === 1 ? (aideLocalisation(), 'Autorise la localisation pour Tagada (voir les explications).') : 'Recherche du signal GPS…'; } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
   B.dernierTick = null; B.allureCalc = null; B.candidat = null; B.tick = setInterval(tickBalade, 250);
   if (D.reglages.directAuto) { demarrerDirect(); panneauBalade(); fenetreDirect(); return; }
   panneauBalade();
@@ -520,6 +524,13 @@ function lisserPosition(ll, acc, t) {
   const lat = F.ll[0] + k * (ll[0] - F.ll[0]), lng = F.ll[1] + k * (ll[1] - F.ll[1]);
   B.filtre = { ll: [lat, lng], v: (1 - k) * v, t };
   return B.filtre.ll;
+}
+function lirePositionsNatives() {
+  if (B.watch !== 'natif') return;
+  let liste = []; try { liste = JSON.parse(natif.positions() || '[]'); } catch (e) {}
+  for (const x of liste) surPosition({ coords: { latitude: x.lat, longitude: x.lng, accuracy: x.acc, speed: x.spd != null ? x.spd : null, heading: x.hdg != null ? x.hdg : null }, timestamp: x.t });
+  if (liste.length) B.dernierNatif = Date.now();
+  else if (Date.now() - (B.dernierNatif || 0) > 20000) { const g = $('#b-gps'); if (g) { g.style.display = 'block'; g.textContent = 'Recherche du signal GPS…'; } }
 }
 function surPosition(p) {
   const c = p.coords, brut = [c.latitude, c.longitude], t = p.timestamp;
@@ -571,9 +582,18 @@ function tickBalade() {
   const maintenant = Date.now(); let dt = B.dernierTick ? Math.max(0, (maintenant - B.dernierTick) / 1000) : 0.25;
   B.dernierTick = maintenant;
   if (dt > 8) {
+    const s0 = B.s;
+    if (B.watch === 'natif') {
+      /* Téléphone verrouillé : le GPS de Crinière a continué. On récupère les positions de la pause
+         et on déduit l'allure de la vitesse moyenne pendant ce temps. */
+      const avant = s0.distance; lirePositionsNatives();
+      const v = (s0.distance - avant) / dt, g = v < 0.4 ? 'arret' : v < 2.1 ? 'pas' : v < 4.7 ? 'trot' : 'galop';
+      s0.duree += dt; s0.allures[g] += dt; s0.kcal += kcalNettes(g, dt); s0.ruban.push({ g, s: dt });
+      majBalade(); return;
+    }
     /* Le téléphone a été verrouillé ou l'appli mise de côté : on garde le temps écoulé (compté « à l'arrêt »,
        l'allure n'étant pas connue) et le trou sera relié au prochain point GPS. */
-    const s0 = B.s; s0.duree += dt; s0.allures.arret += dt; s0.kcal += kcalNettes('arret', dt);
+    s0.duree += dt; s0.allures.arret += dt; s0.kcal += kcalNettes('arret', dt);
     s0.coupures = (s0.coupures || 0) + dt; s0.ruban.push({ g: 'arret', s: dt });
     toast('Enregistrement interrompu pendant ' + duree(dt) + '. La balade continue.');
     majBalade(); return;
@@ -614,7 +634,9 @@ function majBalade() {
 }
 function arreterCapteursBalade() {
   quitterModePoche();
-  if (B.watch != null) navigator.geolocation.clearWatch(B.watch); B.watch = null;
+  if (B.watch === 'natif') { lirePositionsNatives(); clearInterval(B.pollNatif); B.pollNatif = null; try { natif.arreterGPS(); } catch (e) {} }
+  else if (B.watch != null) navigator.geolocation.clearWatch(B.watch);
+  B.watch = null;
   clearInterval(B.tick); B.tick = null; M.surPic = null; arreterMouvement(); Ecran.garder(false);
 }
 function finirBalade() {

@@ -232,7 +232,7 @@ function rendreEcurie() {
       <a href="#" data-va="carnet" data-sous="travail" class="tuile" style="background-image:url(img/tuile-soins.jpg)"><span>Soins</span></a>
     </div></div>
   <div class="section"><h2>À ne pas oublier</h2>
-    <div class="liste">${r.length ? r.map((x, i) => `<div><span><b style="color:var(--cuir)">${esc(x.nom)}</b> · ${esc(x.titre)}</span><span style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;font-weight:600;color:${joursAvant(x.date) <= 7 ? '#a35d00' : 'var(--doux)'}">${quand(x.date)}</span><button class="suppr" data-eagenda="${i}" aria-label="Ajouter à mon agenda" style="font-size:18px">📅</button></span></div>`).join('') : '<div><span class="petit">Aucun rendez-vous. Ajoute les soins dans le Carnet.</span></div>'}</div>
+    <div class="liste rappels-or">${r.length ? r.map((x, i) => `<div><span><b style="color:var(--cuir)">${esc(x.nom)}</b> · ${esc(x.titre)}</span><span style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;font-weight:600;color:${joursAvant(x.date) <= 7 ? '#a35d00' : 'var(--doux)'}">${quand(x.date)}</span><button class="suppr" data-eagenda="${i}" aria-label="Ajouter à mon agenda" style="font-size:18px">📅</button></span></div>`).join('') : '<div><span class="petit">Aucun rendez-vous. Ajoute les soins dans le Carnet.</span></div>'}</div>
     ${boutonRappels()}
   </div>
   <p style="margin:6px 0 18px;text-align:center;font-size:12px;letter-spacing:.3px;color:var(--doux)">Tagada · © Ducoeur J.</p>`;
@@ -649,15 +649,43 @@ function finirBalade() {
   arreterDirect();
   arreterCapteursBalade();
   const s = B.s; B.etat = 'pret';
-  if (s.duree >= 60) { s.foulees = Math.round(s.foulees); s.kcal = Math.round(s.kcal); s.distance = Math.round(s.distance); D.sorties.push(s); s.nouveauxRecords = majRecords(s); sauver(); bilanBalade(s); }
+  if (s.duree >= 60) { s.foulees = Math.round(s.foulees); s.kcal = Math.round(s.kcal); s.distance = Math.round(s.distance); D.sorties.push(s); s.nouveauxRecords = majRecords(s); s.palier = ajouterAuCompteur(s); sauver(); bilanBalade(s);
+    if (s.palier) parler('Bravo ! ' + nomCheval() + ' a parcouru ' + s.palier + ' kilomètres avec toi.'); }
   else toast('Balade trop courte (moins d\'une minute) : non enregistrée.');
   B.s = null; panneauBalade();
+}
+/* ---------- COMPTEUR TOTAL DU CHEVAL ----------
+   Ne se remet jamais à zéro : ni par « Remettre les records à zéro », ni en supprimant une balade.
+   La première fois, il reprend les balades déjà enregistrées. */
+const PALIERS = [100, 250, 500, 1000, 1500, 2000, 3000, 4000, 5000, 7500, 10000];
+function compteurCheval() {
+  const c = D.cheval;
+  if (!c.compteur) {
+    const ss = D.sorties || [];
+    c.compteur = { m: ss.reduce((a, x) => a + (x.distance || 0), 0), duree: ss.reduce((a, x) => a + (x.duree || 0), 0), n: ss.length,
+      depuis: ss.length ? ss.map(x => x.debut).sort()[0] : new Date().toISOString() };
+  }
+  return c.compteur;
+}
+function ajouterAuCompteur(s) {
+  const k = compteurCheval(), avant = k.m / 1000;
+  k.m += s.distance || 0; k.duree += s.duree || 0; k.n += 1;
+  const apres = k.m / 1000, p = PALIERS.filter(x => avant < x && apres >= x).pop();
+  return p || null;
+}
+function compteurHTML() {
+  const k = compteurCheval(), tot = k.m / 1000, proch = PALIERS.find(x => x > tot);
+  return `<div class="deux"><div><div class="petit">Kilomètres parcourus</div><div class="gros">${nb(tot, tot < 100 ? 1 : 0)} km</div></div><div><div class="petit">Temps en selle</div><div class="gros">${duree(k.duree)}</div></div></div>
+    <div class="liste"><div><span>Balades</span><b>${k.n}</b></div><div><span>Depuis le</span><b>${dateFr(k.depuis)}</b></div></div>
+    ${proch ? `<div class="petit">🎯 Prochain palier : <b>${nb(proch)} km</b>, encore ${nb(proch - tot, proch - tot < 10 ? 1 : 0)} km</div>` : ''}
+    <div class="petit">Ce compteur ne se remet jamais à zéro, même si tu effaces les records ou des balades.</div>`;
 }
 function bilanBalade(s) {
   const lignes = ['pas', 'trot', 'galop', 'arret'].map(g => `<div><span>${NOM_ALLURE[g]}</span><span>${duree(s.allures[g])}${g !== 'arret' ? ' · ' + nb(kcalNettes(g, s.allures[g])) + ' kcal' : ''}</span></div>`).join('');
   fenetre(`<div class="petit">${esc(nomCheval())} · ${dateFr(s.debut)}</div><h1>Balade terminée</h1>
     <div style="font-size:16px"><b>${km(s.distance)}</b> km · <b>${duree(s.duree)}</b> · <b>${nb(s.distance / 1000 / (s.duree / 3600 || 1), 1)}</b> km/h moy.${s.vmax ? ' · <b>' + nb(s.vmax, 1) + '</b> km/h max' : ''}</div>
     <div class="deux"><div><div class="petit">Foulées de ${esc(nomCheval())}</div><div class="gros">${nb(s.foulees)}</div></div><div><div class="petit">Tes calories</div><div class="gros">${nb(s.kcal)} kcal</div></div></div>
+    ${s.palier ? `<div class="alerte" style="font-size:16px;border:2px solid #d9a732">🎉 <b>Bravo !</b> ${esc(nomCheval())} a parcouru <b>${nb(s.palier)} km</b> avec toi.</div>` : ''}
     ${s.nouveauxRecords && s.nouveauxRecords.length ? `<div class="alerte" style="font-size:15px">🏆 <b>Nouveau record</b> pour ${esc(nomCheval())} : ${s.nouveauxRecords.map(x => esc(x)).join(', ')} !</div>` : ''}
     <div class="ruban">${rubanHTML(s.ruban, s.duree)}</div>
     <div class="liste">${lignes}</div>
@@ -1274,6 +1302,7 @@ function vueFiche() {
     <b style="margin-top:6px">Propriétaire</b>
     <div class="rang r2">${champ('Nom et prénom', 'proprio', c)}${champ('Téléphone', 'proprioTel', c, { type: 'tel' })}</div>`)}
     ${rubrique('records', '🏆', 'Records', esc(rRec), recordsHTML(true))}
+    ${rubrique('compteur', '📏', 'Compteur de ' + nomCheval(), esc(nb(compteurCheval().m / 1000, compteurCheval().m < 100000 ? 1 : 0) + ' km au total'), compteurHTML())}
     ${rubrique('vaccins', '💉', 'Vaccins et vermifuge', esc(rVac), `<div class="rang r2">${champ('Dernier vaccin', 'vaccin', c, { type: 'date' })}${champ('Prochain rappel', 'vaccinProchain', c, { type: 'date' })}
       ${champ('Dernier vermifuge', 'vermifuge', c, { type: 'date' })}${champ('Prochain vermifuge', 'vermifugeProchain', c, { type: 'date' })}
       <div>${champ('Marque du dernier vermifuge', 'vermifugeMarque', c, { ph: 'ex. Equest Pramox' })}${c.vermifugeMarquePrec ? `<div class="petit" style="margin-top:4px">Fois d'avant : <b>${esc(c.vermifugeMarquePrec)}</b></div>` : ''}</div><div></div></div>

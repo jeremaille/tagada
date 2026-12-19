@@ -1107,46 +1107,62 @@ function rendreCarnet() {
   $$('.onglets button', el).forEach(b => b.onclick = () => { C.vue = b.dataset.v; rendreCarnet(); });
   if (C.vue === 'fiche') vueFiche(); else vueTravail();
 }
+/* Fiche du cheval rangée en rubriques qui s'ouvrent et se ferment (on retient celles qui sont ouvertes). */
+const RUB_OUVERTES = new Set();
+function dateCourte(iso) { return iso ? dateLocale(iso).toLocaleDateString('fr-BE', { day: 'numeric', month: 'short' }) : ''; }
+function rubrique(cle, icone, titre, resume, contenu) {
+  return `<details class="rubrique" data-rub="${cle}" ${RUB_OUVERTES.has(cle) ? 'open' : ''}><summary><span class="r-ic">${icone}</span><span class="r-txt"><b>${esc(titre)}</b>${resume ? `<span class="petit">${resume}</span>` : ''}</span><span class="r-fl">›</span></summary><div class="r-corps">${contenu}</div></details>`;
+}
 function vueFiche() {
-  const c = D.cheval, k = D.cavalier;
-  $('#c-contenu').innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:12px">
+  const c = D.cheval, k = D.cavalier, auj = aujourdHui();
+  const age = c.naissance ? Math.floor((dateLocale(auj) - dateLocale(c.naissance)) / 31557600000) : null;
+  const rIdent = [c.sexe, age != null ? age + ' ans' : '', c.taille ? (c.taille / 100).toLocaleString('fr-BE') + ' m' : '', c.robe].filter(Boolean).join(' · ') || 'à remplir';
+  const rec = c.records || {};
+  const rRec = rec.max ? 'max ' + nb(rec.max.v, 1) + ' km/h' : 'pas encore de record';
+  const prochSoins = [['vaccin', c.vaccinProchain], ['vermifuge', c.vermifugeProchain]].filter(x => x[1]).sort((a, b) => a[1] < b[1] ? -1 : 1)[0];
+  const rVac = prochSoins ? 'prochain ' + prochSoins[0] + ' le ' + dateCourte(prochSoins[1]) + (prochSoins[1] < auj ? ' ⚠️' : '') : 'aucune date notée';
+  const nSante = ['santeAllergies', 'santeTraitements', 'santeBlessures'].filter(x => (c[x] || '').trim()).length;
+  const rSante = nSante ? nSante + (nSante > 1 ? ' points notés' : ' point noté') : 'rien de noté';
+  const prochPro = Object.keys(PROS_RDV).filter(x => c[x + 'Proch']).map(x => [x, c[x + 'Proch']]).sort((a, b) => a[1] < b[1] ? -1 : 1)[0];
+  const NOM_COURT = { marechal: 'maréchal', osteo: 'ostéo', dentiste: 'dentiste' };
+  const nPros = ['veto', 'marechal', 'osteo', 'dentiste'].filter(x => c[x] || c[x + 'Tel']).length;
+  const rPros = prochPro ? NOM_COURT[prochPro[0]] + ' le ' + dateCourte(prochPro[1]) + (prochPro[1] < auj ? ' ⚠️' : '') : nPros ? nPros + ' contact' + (nPros > 1 ? 's' : '') : 'à remplir';
+  const rCav = k.urgence ? 'contact d\'urgence : ' + esc(k.urgenceNom || k.urgence) : '⚠️ pas de contact d\'urgence';
+  const rSauv = (typeof compteActif === 'function' && compteActif()) ? '☁️ sauvegarde en ligne active' : 'pas de sauvegarde en ligne';
+  $('#c-contenu').innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:10px">
     <div class="bloc-photo"><button class="photo-cheval${c.photo ? ' remplie' : ''}" id="c-photo" aria-label="${c.photo ? 'Changer la photo du cheval' : 'Ajouter une photo du cheval'}">${c.photo ? `<img src="${esc(c.photo)}" alt="">` : '<span class="vide"><span style="font-size:34px">📷</span><b>Ajouter une photo de mon cheval</b><span class="petit">Touche ici pour la choisir</span></span>'}</button>
     <div class="champs-photo">${champ('Nom du cheval', 'nom', c)}${champ('Race', 'race', c)}</div></div>
-    <div class="rang r2">
+    ${rubrique('ident', '🐴', 'Identité et propriétaire', esc(rIdent), `<div class="rang r2">
       <label class="champ">Sexe<select data-obj="cheval" data-cle="sexe">${['', 'Jument', 'Hongre', 'Étalon'].map(s => `<option ${c.sexe === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
       ${champ('Né(e) le', 'naissance', c, { type: 'date' })}
       ${champ('Taille au garrot (cm)', 'taille', c, { mode: 'numeric', ph: 'ex. 165' })}${champ('Poids (kg)', 'poids', c, { mode: 'numeric', ph: 'ex. 520' })}
       ${champ('Robe', 'robe', c, { ph: 'ex. bai' })}${champ('N° de puce', 'puce', c, { mode: 'numeric', ph: '15 chiffres' })}
     </div>
-    ${recordsHTML()}
-    <h2 style="margin:4px 0 0">Propriétaire</h2>
-    <div class="rang r2">${champ('Nom et prénom', 'proprio', c)}${champ('Téléphone', 'proprioTel', c, { type: 'tel' })}</div>
-    <h2 style="margin:4px 0 0">Vaccins et vermifuge</h2>
-    <div class="rang r2">${champ('Dernier vaccin', 'vaccin', c, { type: 'date' })}${champ('Prochain rappel', 'vaccinProchain', c, { type: 'date' })}
+    <b style="margin-top:6px">Propriétaire</b>
+    <div class="rang r2">${champ('Nom et prénom', 'proprio', c)}${champ('Téléphone', 'proprioTel', c, { type: 'tel' })}</div>`)}
+    ${rubrique('records', '🏆', 'Records', esc(rRec), recordsHTML(true))}
+    ${rubrique('vaccins', '💉', 'Vaccins et vermifuge', esc(rVac), `<div class="rang r2">${champ('Dernier vaccin', 'vaccin', c, { type: 'date' })}${champ('Prochain rappel', 'vaccinProchain', c, { type: 'date' })}
       ${champ('Dernier vermifuge', 'vermifuge', c, { type: 'date' })}${champ('Prochain vermifuge', 'vermifugeProchain', c, { type: 'date' })}
       <div>${champ('Marque du dernier vermifuge', 'vermifugeMarque', c, { ph: 'ex. Equest Pramox' })}${c.vermifugeMarquePrec ? `<div class="petit" style="margin-top:4px">Fois d'avant : <b>${esc(c.vermifugeMarquePrec)}</b></div>` : ''}</div><div></div></div>
-    <p style="margin:0;padding:8px 10px;border-radius:10px;background:#fff4c2;color:#6b4e00;font-size:13px;line-height:1.4">💡 <b>Conseil des vétérinaires :</b> change de vermifuge d'une fois à l'autre (une autre <b>molécule</b>, pas seulement une autre marque), pour que les vers ne s'y habituent pas. En général, on vermifuge <b>tous les 6 mois</b>. Ton vétérinaire peut aussi te conseiller une analyse de crottin avant de vermifuger.</p>
-    <h2 style="margin:4px 0 0">🩺 Santé à retenir</h2>
-    ${texteHTML('Allergies', 'santeAllergies', c, 'ex. allergique à la pénicilline, aux piqûres d\'insectes…')}
+    <p style="margin:0;padding:8px 10px;border-radius:10px;background:#fff4c2;color:#6b4e00;font-size:13px;line-height:1.4">💡 <b>Conseil des vétérinaires :</b> change de vermifuge d'une fois à l'autre (une autre <b>molécule</b>, pas seulement une autre marque), pour que les vers ne s'y habituent pas. En général, on vermifuge <b>tous les 6 mois</b>. Ton vétérinaire peut aussi te conseiller une analyse de crottin avant de vermifuger.</p>`)}
+    ${rubrique('sante', '🩺', 'Santé à retenir', esc(rSante), `${texteHTML('Allergies', 'santeAllergies', c, 'ex. allergique à la pénicilline, aux piqûres d\'insectes…')}
     ${texteHTML('Traitements en cours', 'santeTraitements', c, 'ex. pommade sur le paturon 2 fois par jour')}
-    ${texteHTML('Anciennes blessures et points sensibles', 'santeBlessures', c, 'ex. ancienne blessure au-dessus du bassin, sensible du dos…')}
-    <h2 style="margin:4px 0 0">Professionnels</h2>
-    ${proHTML('Vétérinaire', 'veto', c)}
+    ${texteHTML('Anciennes blessures et points sensibles', 'santeBlessures', c, 'ex. ancienne blessure au-dessus du bassin, sensible du dos…')}`)}
+    ${rubrique('pros', '📞', 'Professionnels', esc(rPros), `${proHTML('Vétérinaire', 'veto', c)}
     ${proHTML('Maréchal-ferrant', 'marechal', c)}
     ${proHTML('Ostéopathe', 'osteo', c)}
-    ${proHTML('Dentiste équin', 'dentiste', c)}
-    <h2 style="margin:4px 0 0">Toi, le cavalier</h2>
-    <div class="rang r2">${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}${champ('Contact d\'urgence : nom', 'urgenceNom', k, { obj: 'cavalier' })}</div>
+    ${proHTML('Dentiste équin', 'dentiste', c)}`)}
+    ${rubrique('cavalier', '👤', 'Toi, le cavalier', rCav, `<div class="rang r2">${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}${champ('Contact d\'urgence : nom', 'urgenceNom', k, { obj: 'cavalier' })}</div>
     ${champ('Contact d\'urgence : téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}
-    <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, une alarme sonne et l'application te demande si tout va bien. Sans réponse après 30 secondes, le SMS avec ta position s'ouvre tout prêt : il suffit d'appuyer sur Envoyer.</p>
-    <h2 style="margin:4px 0 0">Sauvegarde</h2>
-    <button class="btn contour" id="c-codepoche" style="font-size:15px">Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
-    ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}
+    <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, une alarme sonne et l'application te demande si tout va bien. Sans réponse après 30 secondes, le SMS avec ta position s'ouvre tout prêt : il suffit d'appuyer sur Envoyer.</p>`)}
+    ${rubrique('sauvegarde', '☁️', 'Sauvegarde et compte', rSauv, `<div id="c-compte">${compteHTML()}</div>
     <div class="rang r2"><button class="btn contour" id="c-export" style="font-size:15px">Sauvegarder mes données</button><button class="btn contour" id="c-import" style="font-size:15px">Restaurer</button></div>
-    <div id="c-compte">${compteHTML()}</div>
+    <button class="btn contour" id="c-codepoche" style="font-size:15px">Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
     <button class="btn contour" id="c-ident" style="font-size:15px">Mon identifiant Tagada${estAdmin() ? ' (administrateur ✓)' : ''}</button>
-    <p class="petit" style="margin:0">Tagada · © Ducoeur J.</p>
+    ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}`)}
+    <p class="petit" style="margin:6px 0 0;text-align:center">Tagada · © Ducoeur J.</p>
   </div>`;
+  $$('#c-contenu details.rubrique').forEach(d => d.ontoggle = () => { if (d.open) RUB_OUVERTES.add(d.dataset.rub); else RUB_OUVERTES.delete(d.dataset.rub); });
   const ci = $('#c-ident'); if (ci) ci.onclick = montrerIdentifiant;
   const rz = $('#c-rzrec'); if (rz) rz.onclick = () => confirmer(`Remettre à zéro tous les records de ${nomCheval()} ? Ils repartiront de la prochaine balade.`, () => { delete D.cheval.records; sauver(); toast('Records remis à zéro'); rendreCarnet(); }, 'Remettre à zéro');
   lierCompte();
@@ -1794,10 +1810,10 @@ function majRecords(s) {
   ['galop', 'trot', 'pas'].forEach(g => essai(g, s.vmaxA && s.vmaxA[g]));
   return nouveaux;
 }
-function recordsHTML() {
+function recordsHTML(sansTitre) {
   const r = D.cheval.records || {};
   const ligne = cle => `<div><span>${cle === 'max' ? '<b>' + NOMS_RECORD[cle] + '</b>' : NOMS_RECORD[cle]}</span><span style="text-align:right">${r[cle] ? '<b>' + nb(r[cle].v, 1) + ' km/h</b><br><span class="petit">' + dateFr(r[cle].date) + '</span>' : '<span class="petit">pas encore</span>'}</span></div>`;
-  return `<h2 style="margin:4px 0 0">🏆 Records de ${esc(nomCheval())}</h2>
+  return `${sansTitre ? '' : `<h2 style="margin:4px 0 0">🏆 Records de ${esc(nomCheval())}</h2>`}
     <div class="liste">${['max', 'galop', 'trot', 'pas'].map(ligne).join('')}</div>
     <p class="petit" style="margin:0">Mis à jour automatiquement à la fin de chaque balade (GPS précis uniquement).</p>
     ${Object.keys(r).length ? '<button class="btn contour" id="c-rzrec" style="height:42px;font-size:14px">Remettre les records à zéro</button>' : ''}`;

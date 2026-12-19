@@ -155,3 +155,16 @@ nav#barre svg{width:20px;height:20px}
 
 .champ textarea{font:inherit;font-size:16px;padding:10px;border:1px solid #d9cbbb;border-radius:10px;background:#fff;color:var(--texte);width:100%;resize:vertical;min-height:52px}
 .champ textarea:focus{outline:2px solid var(--laiton);border-color:var(--laiton)}
+
+/* Rubriques repliables de la Fiche du cheval */
+.rubrique{background:#fff;border:1px solid #e3d8cb;border-radius:14px;overflow:hidden}
+.rubrique summary{list-style:none;display:flex;align-items:center;gap:12px;padding:13px 14px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rubrique summary::-webkit-details-marker{display:none}
+.rubrique .r-ic{font-size:20px;flex:none}
+.rubrique .r-txt{display:flex;flex-direction:column;gap:1px;min-width:0}
+.rubrique .r-txt b{font-size:16px}
+.rubrique .r-txt .petit{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rubrique .r-fl{margin-left:auto;font-size:24px;line-height:1;color:#b8860b;transition:transform .2s}
+.rubrique[open] .r-fl{transform:rotate(90deg)}
+.rubrique[open] summary{border-bottom:1px solid #efe6da}
+.rubrique .r-corps{padding:12px 14px 14px;display:flex;flex-direction:column;gap:10px}

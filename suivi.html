@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Balade en direct · Tagada</title>
+<link rel="icon" href="icones/icone-192.png">
+<link rel="stylesheet" href="lib/leaflet.css">
+<style>
+  :root { --foret:#2f5233; --cuir:#4a2e1c; --or:#f0c14b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #2a1d14; background: #f6f1e7; }
+  body { display: flex; flex-direction: column; }
+  header { background: var(--cuir); color: #fff; padding: 12px 16px; display: flex; align-items: center; gap: 10px; }
+  header b { font-size: 18px; }
+  header span { color: var(--or); font-size: 13px; display: block; }
+  #etat { padding: 12px 16px; font-size: 16px; line-height: 1.35; }
+  #etat.vert { background: #dcefd8; color: #1d4321; }
+  #etat.orange { background: #ffe2b8; color: #6b3a00; }
+  #etat.rouge { background: #b3261e; color: #fff; font-size: 18px; animation: clignote 1s infinite; }
+  #etat.gris { background: #e5e0d6; color: #4b4237; }
+  @keyframes clignote { 50% { background: #e0473d; } }
+  #carte { flex: 1; min-height: 260px; }
+  .bas { padding: 10px 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .chiffres { display: flex; justify-content: space-around; text-align: center; }
+  .chiffres b { font-size: 22px; display: block; }
+  .chiffres span { font-size: 12px; color: #6b5d50; }
+  .btn { display: block; width: 100%; padding: 13px; border-radius: 12px; border: 2px solid var(--foret); background: #fff; color: var(--foret); font-size: 16px; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; }
+  .btn.plein { background: var(--foret); color: #fff; }
+  .rang { display: flex; gap: 8px; }
+  .petit { font-size: 12px; color: #6b5d50; text-align: center; }
+  .cheval-icone { font-size: 30px; line-height: 1; filter: drop-shadow(0 2px 3px rgba(0,0,0,.4)); }
+</style>
+</head>
+<body>
+<header><div class="cheval-icone">🐴</div><div><b id="titre">Balade en direct</b><span>Suivi Tagada</span></div></header>
+<div id="etat" class="gris">Chargement…</div>
+<div id="carte"></div>
+<div class="bas">
+  <div class="chiffres"><div><b id="c-dist">–</b><span>km</span></div><div><b id="c-duree">–</b><span>durée</span></div><div><b id="c-allure">–</b><span>allure</span></div></div>
+  <div class="rang"><a class="btn plein" id="b-maps" target="_blank" rel="noopener">Ouvrir dans Maps</a><a class="btn" id="b-route" target="_blank" rel="noopener">Itinéraire</a></div>
+  <button class="btn" id="b-son">🔔 Activer l'alarme sonore en cas de chute</button>
+  <div class="petit">La position se met à jour toute seule, environ toutes les 30 secondes. Garde cette page ouverte.</div>
+</div>
+<script src="lib/leaflet.js"></script>
+<script src="lib/firebase.js"></script>
+<script>
+const FIREBASE = {
+  apiKey: 'AIzaSyC5ChNZGhZ3aqP3YBlxgFyCdr6Q8mMpWoM',
+  authDomain: 'tagada-e9e52.firebaseapp.com',
+  projectId: 'tagada-e9e52',
+  storageBucket: 'tagada-e9e52.firebasestorage.app',
+  messagingSenderId: '572056179426',
+  appId: '1:572056179426:web:a44566c34d1b983f3844bb'
+};
+const SANS_NOUVELLES = 15 * 60 * 1000;   // 15 minutes
+const NOM_ALLURE = { pas: 'Pas', trot: 'Trot', galop: 'Galop', arret: 'Arrêt' };
+const $ = s => document.querySelector(s);
+const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const heure = ms => new Date(ms).toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' });
+function ilya(ms) {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  if (m < 1) return 'à l\'instant'; if (m < 60) return 'il y a ' + m + ' min';
+  const h = Math.floor(m / 60); return 'il y a ' + h + ' h ' + String(m % 60).padStart(2, '0');
+}
+const chrono = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h + ':' + String(m).padStart(2, '0'); };
+
+let D = null, carte, point, trace, premier = true, audio = null, sonActif = false, alarmeIv = null;
+
+carte = L.map('carte', { zoomControl: true }).setView([50.33, 4.46], 11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(carte);
+trace = L.polyline([], { color: '#8b4a1f', weight: 5, opacity: .85 }).addTo(carte);
+point = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="cheval-icone">🐴</div>', iconSize: [34, 34], iconAnchor: [17, 17] }) });
+
+$('#b-son').onclick = () => {
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
+  sonActif = true; $('#b-son').textContent = '🔔 Alarme sonore activée ✓'; $('#b-son').disabled = true;
+  bip();
+};
+function bip() {
+  try {
+    if (!audio) return;
+    [0, .35].forEach((d, i) => {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = 'square'; o.frequency.value = i ? 1400 : 1000;
+      g.gain.setValueAtTime(.0001, audio.currentTime + d); g.gain.exponentialRampToValueAtTime(.8, audio.currentTime + d + .02);
+      g.gain.exponentialRampToValueAtTime(.0001, audio.currentTime + d + .3);
+      o.connect(g); g.connect(audio.destination); o.start(audio.currentTime + d); o.stop(audio.currentTime + d + .32);
+    });
+  } catch (e) {}
+}
+function alarme(on) {
+  if (on && !alarmeIv) {
+    alarmeIv = setInterval(() => { if (sonActif) bip(); try { navigator.vibrate && navigator.vibrate([500, 300, 500]); } catch (e) {} }, 1200);
+  } else if (!on && alarmeIv) { clearInterval(alarmeIv); alarmeIv = null; }
+}
+
+function afficher() {
+  const e = $('#etat');
+  if (!D) return;
+  const nom = D.cheval || 'le cheval';
+  $('#titre').textContent = 'Balade avec ' + nom;
+  document.title = 'Balade avec ' + nom + ' · en direct';
+  const maj = D.maj && D.maj.toMillis ? D.maj.toMillis() : (D.t || Date.now());
+  const age = Date.now() - maj;
+  const pos = D.lat != null ? `${D.lat.toFixed(5)},${D.lng.toFixed(5)}` : null;
+
+  if (D.etat === 'chute') {
+    e.className = 'rouge';
+    e.innerHTML = `⚠️ <b>Chute possible détectée</b> à ${heure(D.t || maj)} !<br>Appelle tout de suite. Sa position est sur la carte${pos ? ' (bouton « Itinéraire » pour y aller)' : ''}.`;
+    alarme(true);
+  } else {
+    alarme(false);
+    if (D.etat === 'fini') { e.className = 'gris'; e.innerHTML = `✅ <b>Balade terminée</b> à ${heure(D.t || maj)}. Le suivi est arrêté.`; }
+    else if (age > SANS_NOUVELLES) { e.className = 'orange'; e.innerHTML = `⏳ <b>Pas de nouvelles depuis ${ilya(maj).replace('il y a ', '')}.</b><br>Le téléphone n'a peut-être plus de réseau (bois, vallée). La dernière position connue est sur la carte. En cas de doute, appelle.`; }
+    else if (D.etat === 'pause') { e.className = 'vert'; e.innerHTML = `❚❚ <b>En pause</b> · position mise à jour ${ilya(maj)}`; }
+    else { e.className = 'vert'; e.innerHTML = `● <b>En balade</b> · position mise à jour ${ilya(maj)}`; }
+  }
+
+  $('#c-dist').textContent = ((D.dist || 0) / 1000).toFixed(1).replace('.', ',');
+  $('#c-duree').textContent = chrono(D.duree);
+  $('#c-allure').textContent = D.etat === 'fini' ? '–' : (NOM_ALLURE[D.allure] || '–');
+
+  if (pos) {
+    $('#b-maps').href = 'https://www.google.com/maps/search/?api=1&query=' + pos;
+    $('#b-route').href = 'https://www.google.com/maps/dir/?api=1&destination=' + pos;
+  } else { $('#b-maps').removeAttribute('href'); $('#b-route').removeAttribute('href'); }
+}
+
+function recevoir(snap) {
+  if (!snap.exists()) {
+    D = null; const e = $('#etat'); e.className = 'gris';
+    e.innerHTML = 'Ce lien de suivi n\'existe pas, ou la balade n\'a pas encore commencé. Vérifie le lien reçu.';
+    return;
+  }
+  D = snap.data();
+  const pts = [];
+  for (let i = 0; i + 1 < (D.tr || []).length; i += 2) pts.push([D.tr[i], D.tr[i + 1]]);
+  if (D.lat != null) pts.push([D.lat, D.lng]);
+  trace.setLatLngs(pts);
+  if (D.lat != null) {
+    point.setLatLng([D.lat, D.lng]); if (!carte.hasLayer(point)) point.addTo(carte);
+    if (premier) { premier = false; if (pts.length > 1) carte.fitBounds(trace.getBounds(), { padding: [30, 30], maxZoom: 16 }); else carte.setView([D.lat, D.lng], 15); }
+    else if (!carte.getBounds().pad(-0.15).contains([D.lat, D.lng])) carte.panTo([D.lat, D.lng]);
+  }
+  afficher();
+}
+
+(function () {
+  const code = new URLSearchParams(location.search).get('c');
+  const e = $('#etat');
+  if (!code || !/^[a-z0-9]{10,40}$/.test(code)) { e.textContent = 'Lien de suivi incomplet. Demande au cavalier de te renvoyer le lien.'; return; }
+  try {
+    const fb = window.TagadaFirebase;
+    const app = fb.initializeApp(FIREBASE);
+    const db = fb.initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+    fb.onSnapshot(fb.doc(db, 'direct', code), recevoir, () => { e.className = 'orange'; e.textContent = 'Impossible de lire la position pour le moment. Vérifie ta connexion internet ; la page réessaie toute seule.'; });
+  } catch (err) { e.textContent = 'Impossible de démarrer le suivi sur ce navigateur.'; }
+  setInterval(afficher, 20000);   // « il y a X min » et alerte « pas de nouvelles »
+})();
+</script>
+</body>
+</html>

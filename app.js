@@ -8,6 +8,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const natif = window.Android || null;
+const DIRECT = { code: null, iv: null, trace: [], dernierPt: null, chute: 0 };
 /* Garder l'écran allumé : l'application Android le fait elle-même, le site utilise le « Wake Lock » du navigateur. */
 const Ecran = { verrou: null, voulu: false,
   garder(oui) {
@@ -363,11 +364,13 @@ function panneauBalade() {
       ${P.guide ? `<div class="alerte" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span><strong>Parcours à suivre :</strong><br>${esc(P.guide.nom)} · ${km(P.guide.distance)} km</span><button class="btn contour" id="g-stop" style="width:auto;height:40px;font-size:14px">Retirer</button></div>` : `<button class="btn contour" id="g-choisir" style="height:44px;font-size:15px">Suivre un parcours enregistré</button>`}
       <div id="b-meteo" class="carte-blanche" style="font-size:15px">⛅ Météo : chargement…</div>
       <button class="btn foret" id="partir">Partir avec ${esc(nomCheval())}</button>
+      <label style="display:flex;gap:10px;align-items:center;font-size:15px"><input type="checkbox" id="p-direct" style="width:22px;height:22px" ${D.reglages.directAuto ? 'checked' : ''}> 📍 Partager ma position en direct avec un proche</label>
       <div class="alerte"><strong>À cheval en forêt wallonne :</strong> routes et chemins (plus d'1 m de large) autorisés ; sentiers étroits interdits, sauf balisage spécial. En période de chasse, respectez les panneaux rouges.</div>
       <p class="petit" style="margin:0">Garde le téléphone dans une poche fermée ou une sacoche bien fixée : l'application reconnaît les allures grâce aux secousses. L'écran reste allumé pendant la balade (tu peux baisser la luminosité).</p>
       ${dern.length ? `<h2 style="margin:6px 0 0">Dernières balades</h2><div class="liste">${dern.map(s => `<div style="flex-wrap:wrap"><span>${dateFr(s.debut)}<br><span class="petit">${km(s.distance)} km · ${duree(s.duree)} · ${nb(s.kcal)} kcal${s.vmax ? ' · max ' + nb(s.vmax, 1) + ' km/h' : ''}</span></span><span style="display:flex;gap:6px;align-items:center;margin-left:auto"><button class="btn contour" data-garder="${s.id}" style="width:auto;height:40px;font-size:13px;padding:0 10px">Enregistrer le parcours</button><button class="btn contour" data-supbalade="${s.id}" aria-label="Supprimer cette balade" style="width:40px;height:40px;font-size:16px;padding:0">🗑</button></span></div>`).join('')}</div>` : ''}
     </div>`;
     $('#partir').onclick = demarrerBalade;
+    $('#p-direct').onchange = e => { D.reglages.directAuto = e.target.checked; sauver(); };
     afficherMeteo();
     const gs = $('#g-stop'); if (gs) gs.onclick = arreterGuide;
     const gc = $('#g-choisir'); if (gc) gc.onclick = () => { if (!D.itineraires.length) { toast('Aucun parcours enregistré pour l\'instant.'); return; } aller('parcours'); };
@@ -391,14 +394,16 @@ function panneauBalade() {
       <div class="deux"><div><div class="petit">Pour ${esc(nomCheval())}</div><div class="gros" id="b-foulees">0 foulées</div></div>
         <div><div class="petit">Pour toi</div><div class="gros" id="b-kcal">0 kcal</div><div class="petit">estimation, ${nb(D.cavalier.poids)} kg</div></div></div>
       <button class="btn" id="b-poche" style="background:#1b1410;color:#fff">🌙 Mode poche</button>
+      <button class="btn contour" id="b-direct" style="font-size:15px">${DIRECT.code ? '📍 Position partagée en direct ✓ · renvoyer le lien' : '📍 Partager ma position en direct'}</button>
       <div class="rang" style="grid-template-columns:1fr 1fr 88px">
         <button class="btn contour" id="b-pause">${B.etat === 'pause' ? 'Reprendre' : 'Pause'}</button>
         <button class="btn" style="background:var(--nuit);color:#fff" id="b-fin">Rentrer</button>
         <button class="btn rouge" id="b-sos">SOS</button></div>
     </div>`;
-  $('#b-pause').onclick = () => { B.etat = B.etat === 'pause' ? 'route' : 'pause'; B.derniere = null; panneauBalade(); };
+  $('#b-pause').onclick = () => { B.etat = B.etat === 'pause' ? 'route' : 'pause'; B.derniere = null; panneauBalade(); envoyerDirect(true); };
   $('#b-fin').onclick = () => confirmer('Terminer la balade ?', finirBalade, 'Terminer');
   $('#b-poche').onclick = entrerModePoche;
+  $('#b-direct').onclick = () => { if (!DIRECT.code) demarrerDirect(); fenetreDirect(); };
   $('#b-sos').onclick = () => confirmer('Envoyer un SMS d\'alerte avec ta position ?', envoyerSOS, 'Envoyer');
   majBalade();
 }
@@ -416,11 +421,12 @@ function demarrerBaladeSuite() {
   M.surPic = detecterChute;
   B.watch = navigator.geolocation.watchPosition(surPosition, err => { const g = $('#b-gps'); if (g) { g.style.display = 'block'; g.textContent = err.code === 1 ? (aideLocalisation(), 'Autorise la localisation pour Tagada (voir les explications).') : 'Recherche du signal GPS…'; } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
   B.dernierTick = null; B.allureCalc = null; B.candidat = null; B.tick = setInterval(tickBalade, 250);
+  if (D.reglages.directAuto) { demarrerDirect(); panneauBalade(); fenetreDirect(); return; }
   panneauBalade();
 }
 function surPosition(p) {
   const c = p.coords, ll = [c.latitude, c.longitude], t = p.timestamp;
-  B.precision = c.accuracy; B.point.setLatLng(ll); if (!B.carte.hasLayer(B.point)) B.point.addTo(B.carte);
+  B.precision = c.accuracy; B.pos = ll; B.point.setLatLng(ll); if (!B.carte.hasLayer(B.point)) B.point.addTo(B.carte);
   if (B.suivre) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15), { animate: false });
   if (P.guide && B.etat === 'route') majGuide(ll, c.accuracy);
   const g = $('#b-gps'); if (g) { g.style.display = c.accuracy > 40 ? 'block' : 'none'; g.textContent = 'Signal GPS faible (±' + Math.round(c.accuracy) + ' m) : la distance peut être imprécise.'; }
@@ -510,6 +516,7 @@ function arreterCapteursBalade() {
   clearInterval(B.tick); B.tick = null; M.surPic = null; arreterMouvement(); Ecran.garder(false);
 }
 function finirBalade() {
+  arreterDirect();
   arreterCapteursBalade();
   const s = B.s; B.etat = 'pret';
   if (s.duree >= 60) { s.foulees = Math.round(s.foulees); s.kcal = Math.round(s.kcal); s.distance = Math.round(s.distance); D.sorties.push(s); s.nouveauxRecords = majRecords(s); sauver(); bilanBalade(s); }
@@ -543,6 +550,69 @@ function enregistrerFichier(nom, contenu, type) {
     setTimeout(() => URL.revokeObjectURL(url), 4000); toast('Fichier téléchargé : ' + nom);
   } catch (e) { toast('Impossible d\'enregistrer le fichier.'); }
 }
+/* ---------- POSITION EN DIRECT ----------
+   Pendant la balade, la position part toutes les 30 secondes dans Firebase (direct/{code}).
+   Le proche ouvre suivi.html?c=code dans son navigateur, sans installer Tagada.
+   Le code est long et tiré au hasard : seul celui qui a le lien peut suivre. */
+function lienDirect() { return 'https://jeremaille.github.io/tagada/suivi.html?c=' + DIRECT.code; }
+function demarrerDirect() {
+  if (DIRECT.code) return;
+  const a = 'abcdefghijkmnpqrstuvwxyz23456789', r = new Uint8Array(20); crypto.getRandomValues(r);
+  DIRECT.code = Array.from(r, x => a[x % a.length]).join(''); DIRECT.trace = []; DIRECT.dernierPt = null;
+  envoyerDirect(true);
+  DIRECT.iv = setInterval(() => envoyerDirect(), 30000);
+}
+function envoyerDirect(etatForce) {
+  if (!DIRECT.code || !B.s) return;
+  const ll = B.pos;
+  if (ll && (!DIRECT.dernierPt || distanceGPS(DIRECT.dernierPt, ll) > 15)) {
+    DIRECT.dernierPt = ll; DIRECT.trace.push(+ll[0].toFixed(5), +ll[1].toFixed(5));
+    if (DIRECT.trace.length > 1600) DIRECT.trace = DIRECT.trace.filter((x, i) => Math.floor(i / 2) % 2 === 0);   // on allège les longues balades
+  }
+  /* Après une alerte de chute, l'état reste « chute » chez le proche jusqu'à « Oui, ça va » ou une vraie reprise de la balade (2 min plus tard, à plus de 5 km/h). */
+  if (DIRECT.chute && (B.vitesse || 0) > 1.4 && Date.now() - DIRECT.chute > 120000) DIRECT.chute = 0;
+  const etat = etatForce === 'fini' ? 'fini' : DIRECT.chute ? 'chute' : B.etat === 'pause' ? 'pause' : 'route';
+  const s = B.s, code = DIRECT.code, tr = DIRECT.trace.slice();
+  forumDemarrer().then(() => {
+    const fb = window.TagadaFirebase;
+    return fb.setDoc(fb.doc(F.db, 'direct', code), {
+      uid: F.uid, cheval: nomCheval(), etat, lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, prec: Math.round(B.precision || 0),
+      tr, dist: Math.round(s.distance || 0), duree: Math.round(s.duree || 0), allure: s.allure || 'arret', debut: s.debut,
+      t: Date.now(), maj: fb.serverTimestamp()
+    });
+  }).catch(() => {});
+}
+function arreterDirect() {
+  if (!DIRECT.code) return;
+  clearInterval(DIRECT.iv); DIRECT.iv = null;
+  envoyerDirect('fini'); DIRECT.code = null;
+}
+function ouvrirLien(url) {
+  if (natif) location.href = url;          // application : Android ouvre WhatsApp / SMS, la balade continue
+  else window.open(url, '_blank');
+}
+function fenetreDirect() {
+  if (!DIRECT.code) return;
+  const lien = lienDirect(), msg = 'Suis ma balade à cheval avec ' + nomCheval() + ' en direct : ' + lien;
+  const num = (D.cavalier.urgence || '').replace(/[^\d+]/g, ''), nomU = D.cavalier.urgenceNom || 'ton contact d\'urgence';
+  fenetre(`<h1>📍 Position en direct</h1>
+    <p style="margin:0">Envoie ce lien à la personne qui doit te suivre. Elle verra où tu es sur une carte, <b>sans installer Tagada</b>. Le suivi s'arrête tout seul quand tu rentres.</p>
+    <div class="carte-blanche" style="word-break:break-all;font-size:13px">${esc(lien)}</div>
+    <button class="btn foret" id="d-wa">Envoyer par WhatsApp</button>
+    ${num ? `<button class="btn contour" id="d-sms">Envoyer par SMS à ${esc(nomU)}</button>` : ''}
+    <button class="btn contour" id="d-autre">Copier le lien</button>
+    <button class="btn contour" id="d-stop" style="color:var(--rouge,#b3261e)">Arrêter le partage</button>
+    <button class="btn contour" id="d-ok">Fermer</button>`, b => {
+    $('#d-wa', b).onclick = () => ouvrirLien('https://wa.me/?text=' + encodeURIComponent(msg));
+    const sm = $('#d-sms', b); if (sm) sm.onclick = () => { location.href = 'sms:' + num + (/iPhone|iPad|iPod/.test(navigator.userAgent) ? '&body=' : '?body=') + encodeURIComponent(msg); };
+    $('#d-autre', b).onclick = () => {
+      if (navigator.share) { navigator.share({ title: 'Ma balade en direct', text: msg, url: lien }).catch(() => {}); return; }
+      (navigator.clipboard ? navigator.clipboard.writeText(msg) : Promise.reject()).then(() => toast('Lien copié : colle-le dans un message.'), () => toast('Recopie le lien affiché.'));
+    };
+    $('#d-stop', b).onclick = () => { arreterDirect(); fermer(); panneauBalade(); toast('Partage en direct arrêté'); };
+    $('#d-ok', b).onclick = fermer;
+  });
+}
 /* Chute : un choc fort, alors que le cavalier avançait (ou un choc très violent),
    puis plus aucun mouvement pendant 20 secondes. */
 function detecterChute(m, t) {
@@ -562,14 +632,15 @@ function detecterChute(m, t) {
   }
 }
 function alerteChute() {
-  B.chute.alerte = true; let n = 30;
+  B.chute.alerte = true; let n = 30; DIRECT.chute = Date.now(); envoyerDirect(true);
   const auto = false;   /* envoi automatique abandonné : le SMS s'ouvre tout prêt */
   fenetre(`<h1>Tout va bien ?</h1><p>Une chute a peut-être été détectée. Sans réponse, ${auto ? 'le SMS d\'alerte sera <b>envoyé automatiquement</b>' : 'le SMS d\'alerte s\'ouvrira'} pour ${esc(D.cavalier.urgenceNom || D.cavalier.urgence)} dans <b id="f-n" style="font-size:28px">30</b> secondes.</p>
     <div class="rang r2"><button class="btn foret" id="f-ok" style="height:64px;font-size:20px">Oui, ça va</button><button class="btn rouge" id="f-sos" style="height:64px;font-size:20px">Alerter</button></div>`, b => {
     alarme(true);
     const stop = () => { clearInterval(iv); alarme(false); fermer(); B.chute = null; };
+    const caVa = () => { stop(); DIRECT.chute = 0; envoyerDirect(true); };
     const iv = setInterval(() => { n--; const e = $('#f-n'); if (e) e.textContent = n; if (n <= 0) { stop(); envoyerSOS(); } }, 1000);
-    $('#f-ok', b).onclick = stop;
+    $('#f-ok', b).onclick = caVa;
     $('#f-sos', b).onclick = () => { stop(); envoyerSOS(); };
   });
 }
@@ -602,7 +673,7 @@ function envoyerSOS() {
   if (!num) { toast('Ajoute un contact d\'urgence dans le Carnet (onglet Fiche).'); aller('carnet', 'fiche'); return; }
   const ll = B.point && B.point.getLatLng();
   const pos = ll && ll.lat ? ` Ma position : https://maps.google.com/?q=${ll.lat.toFixed(5)},${ll.lng.toFixed(5)}` : '';
-  const texte = 'Alerte Tagada : j\'ai besoin d\'aide pendant ma balade à cheval.' + pos;
+  const texte = 'Alerte Tagada : j\'ai besoin d\'aide pendant ma balade à cheval.' + pos + (DIRECT.code ? ' Suivi en direct : ' + lienDirect() : '');
   /* Application Android : le SMS part tout seul, sans toucher l'écran (réseau téléphone, même sans internet). */
   let parti = false;
   try { if (natif && natif.envoyerSMS) parti = natif.envoyerSMS(num, texte); } catch (e) {}

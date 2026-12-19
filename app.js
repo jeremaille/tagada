@@ -41,9 +41,9 @@ function distanceGPS(a, b) { const R = 6371000, r = Math.PI / 180; const dLat = 
 const VIDE = {
   version: 1,
   cavalier: { poids: 75, urgence: '', urgenceNom: '' },
-  cheval: { nom: '', race: '', sexe: '', naissance: '', taille: '', poids: '', robe: '', puce: '', proprio: '', proprioTel: '', photo: '', vaccin: '', vaccinProchain: '', vermifuge: '', vermifugeProchain: '', vermifugeMarque: '', vermifugeMarquePrec: '', veto: '', vetoTel: '', marechal: '', marechalTel: '' },
+  cheval: { nom: '', race: '', sexe: '', naissance: '', taille: '', poids: '', robe: '', puce: '', proprio: '', proprioTel: '', photo: '', vaccin: '', vaccinProchain: '', vermifuge: '', vermifugeProchain: '', vermifugeMarque: '', vermifugeMarquePrec: '', veto: '', vetoTel: '', marechal: '', marechalTel: '', osteo: '', osteoTel: '', dentiste: '', dentisteTel: '', marechalDer: '', marechalProch: '', osteoDer: '', osteoProch: '', dentisteDer: '', dentisteProch: '', santeAllergies: '', santeTraitements: '', santeBlessures: '' },
   reprise: { actif: false, debut: '', semaines: 6, consigne: '' },
-  soins: [], sorties: [], parcours: [], concours: [], itineraires: [], autres: [],
+  soins: [], sorties: [], parcours: [], concours: [], itineraires: [], autres: [], journal: [],
   reglages: { foulee: 3.5, arene: { l: 60, h: 40 } }
 };
 let D;
@@ -54,6 +54,7 @@ function charger() {
   D = Object.assign(JSON.parse(JSON.stringify(VIDE)), D || {});
   for (const k of ['cavalier', 'cheval', 'reprise', 'reglages']) D[k] = Object.assign({}, VIDE[k], D[k] || {});
   if (!Array.isArray(D.autres)) D.autres = [];
+  if (!Array.isArray(D.journal)) D.journal = [];
 }
 function sauver() { try { localStorage.setItem(CLE, JSON.stringify(D)); } catch (e) { toast('Mémoire pleine : la sauvegarde a échoué.'); } if (typeof planifierCloud === 'function') planifierCloud(); }
 const nomCheval = () => D.cheval.nom || 'ton cheval';
@@ -62,12 +63,12 @@ const nomCheval = () => D.cheval.nom || 'ton cheval';
 /* ---------- Plusieurs chevaux ----------
    Le cheval choisi occupe la place habituelle (D.cheval, D.soins…). Les autres chevaux
    sont rangés à part dans D.autres, chacun avec sa fiche, ses soins et ses séances. */
-const CHAMPS_CHEVAL = ['cheval', 'reprise', 'soins', 'sorties', 'concours', 'parcours'];
+const CHAMPS_CHEVAL = ['cheval', 'reprise', 'soins', 'sorties', 'concours', 'parcours', 'journal'];
 function paquetActif() { const o = {}; CHAMPS_CHEVAL.forEach(k => o[k] = D[k]); return o; }
 function poserPaquet(o) {
   const v = JSON.parse(JSON.stringify(VIDE));
   D.cheval = Object.assign({}, v.cheval, o.cheval || {}); D.reprise = Object.assign({}, v.reprise, o.reprise || {});
-  D.soins = o.soins || []; D.sorties = o.sorties || []; D.concours = o.concours || []; D.parcours = o.parcours || [];
+  D.soins = o.soins || []; D.sorties = o.sorties || []; D.concours = o.concours || []; D.parcours = o.parcours || []; D.journal = o.journal || [];
 }
 function changerCheval(i) {
   const choisi = D.autres[i]; if (!choisi) return;
@@ -165,12 +166,14 @@ function chargeSemaine() {
   return Math.min(100, Math.round(pts / 6));
 }
 /* Rappels de TOUS les chevaux de l'écurie, chacun avec le nom de son cheval. */
+const PROS_RDV = { marechal: { nom: 'Maréchal-ferrant', jours: 49, texte: '7 semaines' }, osteo: { nom: 'Ostéopathe', mois: 6, texte: '6 mois' }, dentiste: { nom: 'Dentiste équin', mois: 12, texte: '1 an' } };
 function rappels() {
   const r = [], auj = aujourdHui();
   [paquetActif()].concat(D.autres || []).forEach(pk => {
     const c = pk.cheval || {}, nom = c.nom || 'ton cheval';
     if (c.vaccinProchain) r.push({ date: c.vaccinProchain, titre: 'Rappel de vaccin', nom });
     if (c.vermifugeProchain) r.push({ date: c.vermifugeProchain, titre: 'Vermifuge', nom });
+    for (const k in PROS_RDV) if (c[k + 'Proch']) r.push({ date: c[k + 'Proch'], titre: PROS_RDV[k].nom, nom });
     for (const s of (pk.soins || [])) if (s.date >= auj) r.push({ date: s.date, titre: s.type + (s.note ? ' : ' + s.note : ''), nom });
   });
   return r.sort((a, b) => a.date < b.date ? -1 : 1);
@@ -1083,12 +1086,17 @@ function champ(lib, cle, obj, opt = {}) {
   return `<label class="champ">${esc(lib)}<input data-obj="${opt.obj || 'cheval'}" data-cle="${cle}" type="${opt.type || 'text'}" ${opt.mode ? `inputmode="${opt.mode}"` : ''} value="${esc(v)}" placeholder="${esc(opt.ph || '')}"></label>`;
 }
 // Un professionnel : nom et prénom sur toute la largeur, téléphone en dessous, bouton pour appeler.
+function texteHTML(lib, cle, c, ph) {
+  return `<label class="champ">${esc(lib)}<textarea data-obj="cheval" data-cle="${cle}" rows="2" placeholder="${esc(ph)}">${esc(c[cle] || '')}</textarea></label>`;
+}
 function proHTML(lib, cle, c) {
   const tel = (c[cle + 'Tel'] || '').trim();
   return `<div style="display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:12px;background:rgba(0,0,0,.04)">
     <b>${esc(lib)}</b>
     ${champ('Nom et prénom', cle, c, { ph: 'ex. Dr Jean Dupont' })}
     ${champ('Téléphone', cle + 'Tel', c, { type: 'tel', ph: '04xx xx xx xx' })}
+    ${PROS_RDV[cle] ? `<div class="rang r2">${champ('Dernier passage', cle + 'Der', c, { type: 'date' })}${champ('Prochain rendez-vous', cle + 'Proch', c, { type: 'date' })}</div>
+    <div class="petit" style="margin-top:-2px">Le prochain est proposé tout seul ${esc(PROS_RDV[cle].texte)} plus tard, et rappelé dans « À ne pas oublier ».</div>` : ''}
     ${tel ? `<a class="btn contour" style="font-size:15px;text-align:center;text-decoration:none" href="tel:${esc(tel.replace(/[^0-9+]/g, ''))}">📞 Appeler ${esc(c[cle] || lib)}</a>` : ''}
   </div>`;
 }
@@ -1118,9 +1126,15 @@ function vueFiche() {
       ${champ('Dernier vermifuge', 'vermifuge', c, { type: 'date' })}${champ('Prochain vermifuge', 'vermifugeProchain', c, { type: 'date' })}
       <div>${champ('Marque du dernier vermifuge', 'vermifugeMarque', c, { ph: 'ex. Equest Pramox' })}${c.vermifugeMarquePrec ? `<div class="petit" style="margin-top:4px">Fois d'avant : <b>${esc(c.vermifugeMarquePrec)}</b></div>` : ''}</div><div></div></div>
     <p style="margin:0;padding:8px 10px;border-radius:10px;background:#fff4c2;color:#6b4e00;font-size:13px;line-height:1.4">💡 <b>Conseil des vétérinaires :</b> change de vermifuge d'une fois à l'autre (une autre <b>molécule</b>, pas seulement une autre marque), pour que les vers ne s'y habituent pas. En général, on vermifuge <b>tous les 6 mois</b>. Ton vétérinaire peut aussi te conseiller une analyse de crottin avant de vermifuger.</p>
+    <h2 style="margin:4px 0 0">🩺 Santé à retenir</h2>
+    ${texteHTML('Allergies', 'santeAllergies', c, 'ex. allergique à la pénicilline, aux piqûres d\'insectes…')}
+    ${texteHTML('Traitements en cours', 'santeTraitements', c, 'ex. pommade sur le paturon 2 fois par jour')}
+    ${texteHTML('Anciennes blessures et points sensibles', 'santeBlessures', c, 'ex. ancienne blessure au-dessus du bassin, sensible du dos…')}
     <h2 style="margin:4px 0 0">Professionnels</h2>
     ${proHTML('Vétérinaire', 'veto', c)}
     ${proHTML('Maréchal-ferrant', 'marechal', c)}
+    ${proHTML('Ostéopathe', 'osteo', c)}
+    ${proHTML('Dentiste équin', 'dentiste', c)}
     <h2 style="margin:4px 0 0">Toi, le cavalier</h2>
     <div class="rang r2">${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}${champ('Contact d\'urgence : nom', 'urgenceNom', k, { obj: 'cavalier' })}</div>
     ${champ('Contact d\'urgence : téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}
@@ -1147,7 +1161,17 @@ function vueFiche() {
       }
       c0.vermifuge = v; sauver(); toast('Enregistré · prochain vermifuge proposé dans 6 mois'); rendreCarnet(); return;
     }
-    D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré'); if (/^(veto|marechal)Tel$/.test(i.dataset.cle)) vueFiche();
+    const mPro = i.dataset.obj === 'cheval' && /^(marechal|osteo|dentiste)Der$/.exec(i.dataset.cle);
+    if (mPro && v) {
+      const k = i.dataset.cle.slice(0, -3), P = PROS_RDV[k];
+      c0[i.dataset.cle] = v;
+      if (!c0[k + 'Proch'] || c0[k + 'Proch'] <= v) {
+        const d = new Date(v + 'T12:00:00'); if (P.jours) d.setDate(d.getDate() + P.jours); else d.setMonth(d.getMonth() + P.mois);
+        c0[k + 'Proch'] = d.toISOString().slice(0, 10);
+      }
+      sauver(); toast('Enregistré · prochain rendez-vous proposé dans ' + P.texte); rendreCarnet(); return;
+    }
+    D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré'); if (/^(veto|marechal|osteo|dentiste)Tel$/.test(i.dataset.cle)) vueFiche();
   });
   $('#c-photo').onclick = () => $('#fichier-photo').click();
   const sc = $('#c-supcheval'); if (sc) sc.onclick = supprimerCheval;
@@ -1168,6 +1192,58 @@ $('#fichier-sauvegarde').onchange = e => {
   const r = new FileReader(); r.onload = () => { try { const x = JSON.parse(r.result); if (!x || !x.cheval) throw 0; confirmer('Remplacer les données actuelles par cette sauvegarde ?', () => { localStorage.setItem(CLE, JSON.stringify(x)); charger(); toast('Sauvegarde restaurée'); rendreCarnet(); }, 'Remplacer'); } catch (er) { toast('Ce fichier n\'est pas une sauvegarde Tagada.'); } };
   r.readAsText(f); e.target.value = '';
 };
+/* ---------- JOURNAL DE SOINS ----------
+   Une note par jour (avec une photo si on veut) pour suivre une blessure ou un soin
+   et montrer l'évolution au vétérinaire. Rangé avec le cheval (D.journal). */
+function journalHTML() {
+  const j = (D.journal || []).slice().sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.t || 0) - (a.t || 0));
+  return `<div class="section"><h2>📸 Journal de soins</h2>
+    <p class="petit" style="margin:0 0 8px">Pour suivre une blessure jour après jour : une photo et ce que tu observes. Pratique à montrer au vétérinaire.</p>
+    ${j.length ? `<div style="display:flex;flex-direction:column;gap:10px">${j.map(x => `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;justify-content:space-between;align-items:center"><b>${dateFr(x.date)}</b><button class="suppr" data-supj="${x.id}" aria-label="Supprimer cette note">×</button></div>
+      ${x.photo ? `<img src="${esc(x.photo)}" alt="Photo du ${dateFr(x.date)}" data-voirj="${x.id}" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;cursor:pointer">` : ''}
+      ${x.texte ? `<div style="white-space:pre-wrap">${esc(x.texte)}</div>` : ''}</div>`).join('')}</div>` : ''}
+    <button class="btn laiton" id="j-ajout" style="margin-top:10px">+ Ajouter une note de soin</button></div>`;
+}
+function lierJournal() {
+  const a = $('#j-ajout'); if (a) a.onclick = nouvelleNoteJournal;
+  $$('[data-supj]').forEach(b => b.onclick = () => confirmer('Supprimer cette note du journal ?', () => { D.journal = D.journal.filter(x => x.id !== b.dataset.supj); sauver(); vueTravail(); }, 'Supprimer'));
+  $$('[data-voirj]').forEach(im => im.onclick = () => { const x = D.journal.find(y => y.id === im.dataset.voirj); if (x) fenetre(`<div class="petit">${esc(nomCheval())} · ${dateFr(x.date)}</div><img src="${esc(x.photo)}" alt="" style="width:100%;border-radius:12px">${x.texte ? `<p style="white-space:pre-wrap;margin:0">${esc(x.texte)}</p>` : ''}<button class="btn contour" id="jv-ok">Fermer</button>`, b => { $('#jv-ok', b).onclick = fermer; }); });
+}
+function nouvelleNoteJournal() {
+  let photo = '';
+  fenetre(`<h2>Note de soin</h2>
+    <label class="champ">Date<input type="date" id="j-date" value="${aujourdHui()}"></label>
+    <button class="btn contour" id="j-photo">📷 Ajouter une photo</button>
+    <img id="j-apercu" alt="" style="display:none;width:100%;max-height:220px;object-fit:cover;border-radius:10px">
+    <label class="champ">Ce que tu observes<textarea id="j-texte" rows="3" placeholder="ex. la plaie dégonfle, moins chaude qu'hier, désinfectée à la Bétadine"></textarea></label>
+    <div class="rang r2"><button class="btn contour" id="j-non">Annuler</button><button class="btn laiton" id="j-oui">Enregistrer</button></div>`, b => {
+    const champ = document.createElement('input'); champ.type = 'file'; champ.accept = 'image/*';
+    champ.onchange = () => {
+      const f = champ.files[0]; if (!f) return;
+      const img = new Image(), url = URL.createObjectURL(f);
+      img.onload = () => {   /* photo réduite (800 px) pour ne pas remplir la mémoire du téléphone */
+        const k = Math.min(1, 800 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); photo = cv.toDataURL('image/jpeg', 0.72); URL.revokeObjectURL(url);
+        const ap = $('#j-apercu', b); ap.src = photo; ap.style.display = 'block'; $('#j-photo', b).textContent = '📷 Changer la photo';
+      };
+      img.src = url;
+    };
+    $('#j-photo', b).onclick = () => champ.click();
+    $('#j-non', b).onclick = fermer;
+    $('#j-oui', b).onclick = () => {
+      const date = $('#j-date', b).value, texte = $('#j-texte', b).value.trim();
+      if (!date) { toast('Choisis une date.'); return; }
+      if (!texte && !photo) { toast('Ajoute une photo ou écris ce que tu observes.'); return; }
+      D.journal.push({ id: id(), date, texte, photo, t: Date.now() });
+      const avant = localStorage.getItem(CLE);
+      sauver();
+      if (localStorage.getItem(CLE) === avant) { D.journal.pop(); toast('Mémoire du téléphone pleine : supprime d\'anciennes photos du journal.'); return; }
+      fermer(); vueTravail(); toast('Note ajoutée au journal');
+    };
+  });
+}
 function vueTravail() {
   const jours = []; for (let i = 6; i >= 0; i--) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - i); jours.push(d); }
   const parJour = jours.map(d => { const fin = d.getTime() + 86400000; const s = D.sorties.filter(x => { const t = new Date(x.debut).getTime(); return t >= d.getTime() && t < fin; }); const min = s.reduce((a, x) => a + (x.duree || 0) / 60, 0); const type = s.length ? s.sort((a, b) => b.duree - a.duree)[0].type : 'repos'; return { d, min, type }; });
@@ -1192,6 +1268,7 @@ function vueTravail() {
   <div class="section"><h2>Soins et rendez-vous</h2>
     <div class="liste">${soins.length ? soins.map(s => `<div style="${s.date < aujourdHui() ? 'opacity:.6' : ''}"><span><b style="color:${s.date >= aujourdHui() ? '#a35d00' : 'inherit'}">${dateFr(s.date)}</b><br>${esc(s.type)}${s.note ? ' : ' + esc(s.note) : ''}</span><span style="display:flex;gap:6px;align-items:center">${s.date >= aujourdHui() ? `<button class="suppr" data-agenda="${s.id}" aria-label="Ajouter à mon agenda" style="font-size:18px">📅</button>` : ''}<button class="suppr" data-sup="${s.id}" aria-label="Supprimer">×</button></span></div>`).join('') : '<div><span class="petit">Aucun soin noté pour l\'instant.</span></div>'}</div>
     <button class="btn laiton" id="c-ajout" style="margin-top:10px">Ajouter un soin ou un rendez-vous</button></div>
+  ${journalHTML()}
   ${hist.length ? `<div class="section"><h2>Dernières séances</h2><div class="liste">${hist.map(s => `<div><span>${dateFr(s.debut)} · ${s.type === 'balade' ? 'Balade' : s.type === 'concours' ? 'Concours' : 'Jumping'}<br><span class="petit">${s.type === 'balade' ? km(s.distance) + ' km · ' + duree(s.duree) + ' · ' + nb(s.kcal) + ' kcal' : duree(s.duree) + ' · ' + nb(s.points) + ' pts · ' + nb(s.sauts) + ' sauts'}</span></span><button class="suppr" data-supsortie="${s.id}" aria-label="Supprimer">×</button></div>`).join('')}</div></div>` : ''}`;
   $('#r-actif').onchange = e => { R.actif = e.target.checked; if (R.actif && !R.debut) R.debut = aujourdHui(); sauver(); vueTravail(); };
   if (R.actif) {
@@ -1202,6 +1279,7 @@ function vueTravail() {
   $$('[data-agenda]').forEach(b => b.onclick = () => { const x = D.soins.find(y => y.id === b.dataset.agenda); if (x) ajouterAgenda(x.type + ' – ' + nomCheval(), x.date, x.note); });
   $$('[data-sup]').forEach(b => b.onclick = () => confirmer('Supprimer ce soin ?', () => { D.soins = D.soins.filter(s => s.id !== b.dataset.sup); sauver(); vueTravail(); }, 'Supprimer'));
   $$('[data-supsortie]').forEach(b => b.onclick = () => confirmer('Supprimer cette séance ?', () => { D.sorties = D.sorties.filter(s => s.id !== b.dataset.supsortie); D.concours = D.concours.filter(s => s.id !== b.dataset.supsortie); sauver(); vueTravail(); }, 'Supprimer'));
+  lierJournal();
   $('#c-ajout').onclick = () => fenetre(`<h2>Nouveau soin ou rendez-vous</h2>
     <label class="champ">Type<select id="s-type">${TYPES_SOIN.map(t => `<option>${t}</option>`).join('')}</select></label>
     <label class="champ">Date<input type="date" id="s-date" value="${aujourdHui()}"></label>
@@ -1870,6 +1948,7 @@ function rappelsTous() {
     const c = pk.cheval || {}, nom = c.nom || 'ton cheval';
     if (c.vaccinProchain) liste.push({ date: c.vaccinProchain, titre: 'Rappel de vaccin', nom });
     if (c.vermifugeProchain) liste.push({ date: c.vermifugeProchain, titre: 'Vermifuge', nom });
+    for (const k in PROS_RDV) if (c[k + 'Proch']) liste.push({ date: c[k + 'Proch'], titre: PROS_RDV[k].nom, nom });
     (pk.soins || []).forEach(s => { if (s.date) liste.push({ date: s.date, titre: s.type + (s.note ? ' : ' + s.note : ''), nom }); });
   });
   return liste.filter(r => { const j = joursAvant(r.date); return j >= 0 && j <= 3; });

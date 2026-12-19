@@ -139,9 +139,12 @@ nav#barre svg{width:20px;height:20px}
 @keyframes scintille{0%,100%{opacity:0;transform:translate(-50%,-50%) scale(.2) rotate(0)}50%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(45deg)}}
 @media (prefers-reduced-motion:reduce){.nom-or{animation:none;background-position:50% 0}.nom-or .etoile{animation:none;opacity:.7}}
 
-/* Photo du cheval dans la Fiche : cadre moyen, photo entière (rien n'est coupé), fond flouté de la même photo */
-.photo-cheval{position:relative;display:block;width:100%;height:210px;border:0;border-radius:16px;overflow:hidden;padding:0;background:var(--sable);cursor:pointer}
-.photo-cheval .fond{position:absolute;inset:-20px;background-size:cover;background-position:center;filter:blur(18px) brightness(.85)}
-.photo-cheval img{position:relative;width:100%;height:100%;object-fit:contain;display:block}
-.photo-cheval .changer{position:absolute;right:10px;bottom:10px;background:rgba(27,20,16,.72);color:#fff;font-size:13px;padding:6px 12px;border-radius:20px}
+/* Photo du cheval dans la Fiche : le cadre prend exactement la forme de la photo (pas d'espace vide).
+   Photo en hauteur : nom et race à côté. Photo en largeur : nom et race en dessous. */
+.bloc-photo{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.champs-photo{flex:1 1 120px;display:flex;flex-direction:column;gap:8px}
+.photo-cheval{position:relative;display:block;flex:0 1 auto;max-width:100%;border:0;border-radius:16px;overflow:hidden;padding:0;background:none;cursor:pointer;line-height:0}
+.photo-cheval img{display:block;max-width:100%;max-height:230px;width:auto;height:auto;border-radius:16px}
+.photo-cheval .changer{position:absolute;right:8px;bottom:8px;background:rgba(27,20,16,.72);color:#fff;font-size:12px;line-height:1.2;padding:6px 10px;border-radius:20px}
+.photo-cheval:not(.remplie){flex:1 1 100%;height:170px;background:var(--sable);line-height:1.3}
 .photo-cheval .vide{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--cuir);border:1.5px solid var(--laiton);border-radius:16px;font-size:16px}

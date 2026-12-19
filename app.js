@@ -141,7 +141,7 @@ function aller(nom, sous) {
   $$('.ecran').forEach(e => e.classList.toggle('actif', e.id === 'ecran-' + nom));
   $$('#barre button').forEach(b => b.classList.toggle('actif', b.dataset.ecran === nom));
   if (nom === 'ecurie') rendreEcurie();
-  if (nom === 'balade') rendreBalade();
+  if (nom === 'balade') rendreBalade(); else veilleGPS(false);
   if (nom === 'parcours') rendreParcours();
   if (nom === 'carnet') { if (sous) C.vue = sous; rendreCarnet(); }
   if (nom === 'compte') rendreCompte();
@@ -310,9 +310,50 @@ function initCarte() {
   setTimeout(() => { chargerCommunaute(); majCoucheMembres(); chargerReperes(); }, 1500);
   L.control.zoom({ position: 'bottomright' }).addTo(B.carte);
   B.trace = L.polyline([], { color: '#2b1d13', weight: 5 }).addTo(B.carte);
-  B.point = L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2b7bd6', fillOpacity: 1 });
+  B.point = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="pt-gps"><div class="pt-dir"><i></i></div><b></b></div>', iconSize: [40, 40], iconAnchor: [20, 20] }), interactive: false, keyboard: false });
   B.carte.on('dragstart', () => B.suivre = false);
   localiser(false);
+}
+/* Le point bleu glisse en douceur d'une position à l'autre ; une flèche montre la direction quand on avance. */
+function deplacerPoint(ll, cap) {
+  if (!B.point) return;
+  if (!B.carte.hasLayer(B.point)) { B.point.setLatLng(ll).addTo(B.carte); B.ptAff = ll; }
+  const dep = B.ptAff || ll;
+  if (distanceGPS(dep, ll) > 150) { B.ptAff = ll; B.point.setLatLng(ll); }
+  else {
+    cancelAnimationFrame(B.ptAnim); const t0 = performance.now(), duree = 900;
+    const pas = now => { const k = Math.min(1, (now - t0) / duree), e = k * (2 - k);
+      B.ptAff = [dep[0] + (ll[0] - dep[0]) * e, dep[1] + (ll[1] - dep[1]) * e]; B.point.setLatLng(B.ptAff);
+      if (k < 1) B.ptAnim = requestAnimationFrame(pas); };
+    B.ptAnim = requestAnimationFrame(pas);
+  }
+  const el = B.point.getElement && B.point.getElement();
+  if (el) { const d = el.querySelector('.pt-dir'); if (cap != null) { d.style.opacity = 1; d.style.transform = 'rotate(' + Math.round(cap) + 'deg)'; } else d.style.opacity = 0; }
+}
+function capEntre(a, b) {   // direction (en degrés, 0 = nord) pour aller de a vers b
+  const r = Math.PI / 180, y = Math.sin((b[1] - a[1]) * r) * Math.cos(b[0] * r), x = Math.cos(a[0] * r) * Math.sin(b[0] * r) - Math.sin(a[0] * r) * Math.cos(b[0] * r) * Math.cos((b[1] - a[1]) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+/* ---------- Voyant GPS avant le départ ----------
+   Tant qu'on est sur l'écran Balade (sans balade en cours), le GPS reste à l'écoute pour montrer
+   la qualité du signal et laisser le téléphone « accrocher » les satellites avant de partir. */
+function qualiteGPS(acc) { return acc == null ? { t: 'recherche…', c: '#6b5d50', f: '#efe6da', n: 0 } : acc <= 15 ? { t: 'bon', c: '#1d4321', f: '#dcefd8', n: 3 } : acc <= 35 ? { t: 'moyen', c: '#6b3a00', f: '#ffe2b8', n: 2 } : { t: 'faible', c: '#8a1f14', f: '#f8d7d3', n: 1 }; }
+function majVoyantGPS() {
+  const v = $('#b-voyant'); if (!v) return;
+  const q = qualiteGPS(B.accPre);
+  v.style.background = q.f; v.style.color = q.c;
+  v.innerHTML = `<span class="barres-gps">${[1, 2, 3].map(i => `<i style="height:${4 + i * 4}px;background:${i <= q.n ? q.c : 'rgba(0,0,0,.15)'}"></i>`).join('')}</span><span><b>Signal GPS : ${q.t}</b>${B.accPre != null ? ` <span style="opacity:.8">(±${Math.round(B.accPre)} m)</span>` : ''}${q.n < 3 ? `<br><span style="font-size:12px;opacity:.85">${q.n === 0 ? 'Le téléphone cherche les satellites, reste à l\'extérieur.' : 'Attends quelques secondes à découvert, ça va s\'améliorer.'}</span>` : ''}</span>`;
+}
+function veilleGPS(on) {
+  if (on && B.veillePre == null && B.watch == null && navigator.geolocation) {
+    B.veillePre = navigator.geolocation.watchPosition(p => {
+      if (B.watch != null) return;
+      B.accPre = p.coords.accuracy; B.precision = p.coords.accuracy;
+      const ll = [p.coords.latitude, p.coords.longitude];
+      if (B.carte) { deplacerPoint(ll, null); if (B.suivre && B.accPre < 100) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15), { animate: false }); }
+      majVoyantGPS();
+    }, () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  } else if (!on && B.veillePre != null) { navigator.geolocation.clearWatch(B.veillePre); B.veillePre = null; }
 }
 const DIAG = { perm: '?', err: '-', debut: 0 };
 function localiser(appui) {
@@ -344,7 +385,7 @@ function localiser(appui) {
     if (acc >= meilleure) return; /* on ne remplace jamais une position par une moins précise */
     meilleure = acc;
     const ll = [p.coords.latitude, p.coords.longitude];
-    B.point.setLatLng(ll); if (!B.carte.hasLayer(B.point)) B.point.addTo(B.carte);
+    deplacerPoint(ll, null); B.accPre = B.accPre == null ? acc : Math.min(B.accPre, acc); majVoyantGPS();
     if (premier || B.suivre) { B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); B.suivre = true; }
     if (acc <= 25) { if (appui) toast('Position trouvée ✓ (±' + Math.round(acc) + ' m)'); stop(); }
     else if (premier && appui) toast('Position approximative (±' + Math.round(acc) + ' m)… recherche du GPS, reste un instant à l\'extérieur.');
@@ -397,13 +438,22 @@ function panneauBalade() {
     p.innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:12px">
       ${P.guide ? `<div class="alerte" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span><strong>Parcours à suivre :</strong><br>${esc(P.guide.nom)} · ${km(P.guide.distance)} km</span><button class="btn contour" id="g-stop" style="width:auto;height:40px;font-size:14px">Retirer</button></div>` : `<button class="btn contour" id="g-choisir" style="height:44px;font-size:15px">Suivre un parcours enregistré</button>`}
       <div id="b-meteo" class="carte-blanche" style="font-size:15px">⛅ Météo : chargement…</div>
+      <div id="b-voyant" class="voyant-gps"></div>
       <button class="btn foret" id="partir">Partir avec ${esc(nomCheval())}</button>
       <label style="display:flex;gap:10px;align-items:center;font-size:15px"><input type="checkbox" id="p-direct" style="width:22px;height:22px" ${D.reglages.directAuto ? 'checked' : ''}> 📍 Partager ma position en direct avec un proche</label>
       <div class="alerte"><strong>À cheval en forêt wallonne :</strong> routes et chemins (plus d'1 m de large) autorisés ; sentiers étroits interdits, sauf balisage spécial. En période de chasse, respectez les panneaux rouges.</div>
       <p class="petit" style="margin:0">Garde le téléphone dans une poche fermée ou une sacoche bien fixée : l'application reconnaît les allures grâce aux secousses. L'écran reste allumé pendant la balade (tu peux baisser la luminosité).</p>
       ${dern.length ? `<h2 style="margin:6px 0 0">Dernières balades</h2><div class="liste">${dern.map(s => `<div style="flex-wrap:wrap"><span>${dateFr(s.debut)}<br><span class="petit">${km(s.distance)} km · ${duree(s.duree)} · ${nb(s.kcal)} kcal${s.vmax ? ' · max ' + nb(s.vmax, 1) + ' km/h' : ''}</span></span><span style="display:flex;gap:6px;align-items:center;margin-left:auto"><button class="btn contour" data-garder="${s.id}" style="width:auto;height:40px;font-size:13px;padding:0 10px">Enregistrer le parcours</button><button class="btn contour" data-supbalade="${s.id}" aria-label="Supprimer cette balade" style="width:40px;height:40px;font-size:16px;padding:0">🗑</button></span></div>`).join('')}</div>` : ''}
     </div>`;
-    $('#partir').onclick = demarrerBalade;
+    majVoyantGPS(); veilleGPS(true);
+    $('#partir').onclick = () => {
+      if (qualiteGPS(B.accPre).n >= 2) { demarrerBalade(); return; }
+      fenetre(`<h2>Le signal GPS est encore ${B.accPre == null ? 'introuvable' : 'faible'}</h2>
+        <p style="margin:0">Pour une distance juste, attends quelques secondes à découvert que le voyant passe à <b>moyen</b> ou <b>bon</b>.</p>
+        <div class="rang r2"><button class="btn contour" id="g-att">Attendre</button><button class="btn foret" id="g-go">Partir quand même</button></div>`, b => {
+        $('#g-att', b).onclick = fermer; $('#g-go', b).onclick = () => { fermer(); demarrerBalade(); };
+      });
+    };
     $('#p-direct').onchange = e => { D.reglages.directAuto = e.target.checked; sauver(); };
     afficherMeteo();
     const gs = $('#g-stop'); if (gs) gs.onclick = arreterGuide;
@@ -448,6 +498,7 @@ function demarrerBalade() {
 }
 function demarrerBaladeSuite() {
   if (!navigator.geolocation) { toast('Le GPS n\'est pas disponible sur ce téléphone.'); return; }
+  veilleGPS(false); B.filtre = null;
   B.s = nouvelleSortie(); P.hors = 0; P.alerte = false; P.arrive = false; P.rejoint = false; P.sensOk = false; P.dernierLL = null; P.capMarche = null; B.etat = 'route'; B.derniere = null; B.vitesse = null; B.suivre = true;
   if (B.trace) B.trace.setLatLngs([]);
   Ecran.garder(true);
@@ -458,13 +509,30 @@ function demarrerBaladeSuite() {
   if (D.reglages.directAuto) { demarrerDirect(); panneauBalade(); fenetreDirect(); return; }
   panneauBalade();
 }
+/* Lissage des positions : chaque nouveau point compte d'autant plus qu'il est précis.
+   Sous les arbres, un point à ±50 m n'est plus jeté : il ne fait que « tirer un peu » la position,
+   ce qui évite les trous et les zigzags, sans perdre de distance. */
+function lisserPosition(ll, acc, t) {
+  const F = B.filtre;
+  if (!F || t - F.t > 30000) { B.filtre = { ll, v: acc * acc, t }; return ll; }
+  const dt = Math.max(0, (t - F.t) / 1000), q = 4 * 4;            // jusqu'à ~4 m/s de déplacement possible
+  const v = F.v + q * dt, k = v / (v + acc * acc);
+  const lat = F.ll[0] + k * (ll[0] - F.ll[0]), lng = F.ll[1] + k * (ll[1] - F.ll[1]);
+  B.filtre = { ll: [lat, lng], v: (1 - k) * v, t };
+  return B.filtre.ll;
+}
 function surPosition(p) {
-  const c = p.coords, ll = [c.latitude, c.longitude], t = p.timestamp;
-  B.precision = c.accuracy; B.pos = ll; B.point.setLatLng(ll); if (!B.carte.hasLayer(B.point)) B.point.addTo(B.carte);
-  if (B.suivre) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15), { animate: false });
+  const c = p.coords, brut = [c.latitude, c.longitude], t = p.timestamp;
+  B.precision = c.accuracy;
+  const ll = c.accuracy <= 65 ? lisserPosition(brut, Math.max(c.accuracy, 3), t) : (B.filtre ? B.filtre.ll : brut);
+  B.pos = ll;
+  const cap = (c.heading != null && !isNaN(c.heading) && (c.speed || 0) > 0.8) ? c.heading : (B.derniere && distanceGPS(B.derniere.ll, ll) > 4 ? capEntre(B.derniere.ll, ll) : B.capAff);
+  if ((B.vitesse || 0) > 0.6) B.capAff = cap; else if ((B.vitesse || 0) < 0.3) B.capAff = null;
+  deplacerPoint(ll, B.capAff);
+  if (B.suivre) B.carte.panTo(ll, { animate: true, duration: 0.8, easeLinearity: 0.5 });
   if (P.guide && B.etat === 'route') majGuide(ll, c.accuracy);
   const g = $('#b-gps'); if (g) { g.style.display = c.accuracy > 40 ? 'block' : 'none'; g.textContent = 'Signal GPS faible (±' + Math.round(c.accuracy) + ' m) : la distance peut être imprécise.'; }
-  if (B.etat !== 'route' || c.accuracy > 40) return;
+  if (B.etat !== 'route' || c.accuracy > 65) return;
   if (B.derniere) {
     const d = distanceGPS(B.derniere.ll, ll), dt = (t - B.derniere.t) / 1000;
     if (dt > 0) { const v = c.speed != null && c.speed >= 0 ? c.speed : d / dt; B.vitesse = B.vitesse == null ? v : B.vitesse * 0.6 + v * 0.4; }

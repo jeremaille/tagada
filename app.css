@@ -107,9 +107,21 @@ nav#barre svg{width:20px;height:20px}
 #mp-etat{display:inline-flex;align-items:center;gap:8px;font-size:15px;color:#8fc98a}
 #mp-etat i{width:10px;height:10px;border-radius:50%;background:#3fbf5a;animation:mp-clignote 1.6s ease-in-out infinite}
 @keyframes mp-clignote{50%{opacity:.2}}
-#mp-chrono{font-family:Archivo,Inter,sans-serif;font-weight:800;font-size:64px;line-height:1.1;margin-top:14px;color:#f4ead8}
-#mp-km{font-size:22px;color:#c9932e;margin-top:2px}
-#mp-msg{margin-top:34px;font-size:16px;line-height:1.5;color:#b9a896}
+#mp-haut{display:flex;justify-content:space-between;width:260px;margin:0 auto 10px;font-size:13px;color:#8a7a62}
+#mp-allure{font-family:Archivo,Inter,sans-serif;font-weight:800;font-size:40px;color:#f0c14b;margin-top:8px;letter-spacing:.5px}
+#mp-chiffres{display:flex;gap:30px;justify-content:center;margin-top:4px}
+#mp-chiffres b{display:block;font-family:Archivo,Inter,sans-serif;font-weight:800;font-size:52px;line-height:1.05;color:#f4ead8}
+#mp-chiffres span{font-size:13px;color:#8a7a62}
+#mp-vit{font-size:16px;color:#bfae98;margin-top:6px}
+#mp-guide{width:280px;margin:16px auto 0;border:1px solid #3a2f22;border-radius:16px;padding:10px 12px;display:flex;align-items:center;gap:12px;text-align:left}
+#mp-guide.hors{border-color:#c0392b;background:rgba(192,57,43,.18)}
+#mp-fl{width:54px;height:54px;flex:none;border-radius:50%;border:2px solid #f0c14b;display:flex;align-items:center;justify-content:center}
+#mp-fl svg{transition:transform .4s linear}
+#mp-gtxt{font-size:14px;line-height:1.4;color:#e9ddd0}
+#mp-voyants{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+#mp-voyants span{font-size:13px;border:1px solid #3a2f22;border-radius:14px;padding:4px 10px;color:#bfae98}
+#mp-voyants span.off{border-color:#7a3a2a;color:#e0a090}
+#mp-msg{margin-top:22px;font-size:15px;line-height:1.5;color:#8a7a62}
 #mp-anneau{position:fixed;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;opacity:0;pointer-events:none;background:conic-gradient(#c9932e calc(var(--p)*360deg),rgba(255,255,255,.08) 0);-webkit-mask:radial-gradient(circle,transparent 50px,#000 51px);mask:radial-gradient(circle,transparent 50px,#000 51px)}
 #mp-clavier{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;touch-action:manipulation}
 #mp-points{display:flex;gap:14px;margin:14px 0 18px}

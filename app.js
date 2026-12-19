@@ -1466,23 +1466,47 @@ function entrerModePoche() {
   if (!r.pocheExplique) {
     fenetre(`<h2>🌙 Mode poche</h2>
       <p style="margin:0 0 8px">L'écran devient sombre et ne réagit plus aux frottements. Tagada continue d'enregistrer ta balade.</p>
-      <div class="alerte" style="margin-bottom:8px"><strong>Important :</strong> ne touche pas au bouton de verrouillage du téléphone pendant la balade, sinon l'enregistrement se met en pause.</div>
+      ${natif ? `<div class="alerte" style="margin-bottom:8px"><strong>Pourquoi le mode poche ?</strong> Si tu verrouilles le téléphone, le trajet continue d'être enregistré, mais la <b>détection de chute</b> et le comptage des foulées s'arrêtent. Le mode poche les garde actifs.</div>` : `<div class="alerte" style="margin-bottom:8px"><strong>Important :</strong> ne touche pas au bouton de verrouillage du téléphone pendant la balade, sinon l'enregistrement se met en pause.</div>`}
       <p style="margin:0 0 12px">Pour revenir : <b>appuie 3 secondes</b> sur l'écran, puis tape ton code.</p>
       <button class="btn laiton" id="mp-ok">J'ai compris</button>`, b => { $('#mp-ok', b).onclick = () => { r.pocheExplique = true; sauver(); fermer(); entrerModePoche(); }; });
     return;
   }
   quitterModePoche();
   const el = document.createElement('div'); el.id = 'mode-poche';
-  el.innerHTML = `<div id="mp-bloc"><div id="mp-etat"><i></i> Enregistrement en cours</div>
-      <div id="mp-chrono">0:00</div><div id="mp-km">0,0 km</div>
-      <div id="mp-msg">🔒 Ne verrouille pas ton téléphone.<br>Appuie 3 secondes sur l'écran pour revenir.</div></div>
+  el.innerHTML = `<div id="mp-bloc">
+      <div id="mp-haut"><span id="mp-heure"></span><span id="mp-batt"></span></div>
+      <div id="mp-etat"><i></i> Enregistrement en cours</div>
+      <div id="mp-allure">—</div>
+      <div id="mp-chiffres"><div><b id="mp-chrono">0:00</b><span>durée</span></div><div><b id="mp-km">0,0</b><span>km</span></div></div>
+      <div id="mp-vit"></div>
+      <div id="mp-guide" style="display:none"><div id="mp-fl"><svg viewBox="0 0 24 24" width="30" height="30"><path d="M12 2l6 18-6-4-6 4z" fill="#f0c14b"/></svg></div><div id="mp-gtxt"></div></div>
+      <div id="mp-voyants"></div>
+      <div id="mp-msg">${natif ? 'La détection de chute reste active.' : '🔒 Ne verrouille pas ton téléphone.'}<br>Appuie 3 secondes sur l'écran pour revenir.</div></div>
     <div id="mp-anneau"></div>`;
   document.body.appendChild(el); MP.el = el;
   const stop = e => { e.preventDefault(); e.stopPropagation(); };
   ['click', 'touchmove', 'contextmenu', 'wheel'].forEach(t => el.addEventListener(t, stop, { passive: false }));
   el.addEventListener('pointerdown', e => { stop(e); maintenir(e, 3000, () => clavierPoche()); }, { passive: false });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => el.addEventListener(t, lacher));
-  const maj = () => { if (!B.s || !MP.el) return; $('#mp-chrono').textContent = chrono(B.s.duree); $('#mp-km').textContent = km(B.s.distance) + ' km'; };
+  try { if (navigator.getBattery && !MP.batt) navigator.getBattery().then(b => { MP.batt = b; }).catch(() => {}); } catch (e) {}
+  const maj = () => {
+    if (!B.s || !MP.el) return;
+    const s = B.s;
+    $('#mp-heure').textContent = new Date().toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' });
+    $('#mp-batt').textContent = MP.batt ? '🔋 ' + Math.round(MP.batt.level * 100) + ' %' + (MP.batt.charging ? ' ⚡' : '') : '';
+    $('#mp-allure').textContent = B.etat === 'pause' ? 'En pause' : NOM_ALLURE[s.allure] || '—';
+    $('#mp-chrono').textContent = chrono(s.duree); $('#mp-km').textContent = km(s.distance);
+    $('#mp-vit').textContent = nb(B.vitesseAff || 0) + ' km/h' + (s.vmax ? ' · max ' + nb(s.vmax, 0) + ' km/h' : '');
+    /* Parcours suivi : flèche (pour rejoindre ou revenir sur le tracé) et prochain virage. */
+    const g = $('#mp-guide'), bg = $('#b-guide');
+    if (P.guide && bg) {
+      g.style.display = 'flex'; g.classList.toggle('hors', !!P.alerte);
+      const fl = $('#mp-fl'); fl.style.visibility = P.cible && P.angle != null ? 'visible' : 'hidden';
+      if (P.angle != null) fl.firstChild.style.transform = 'rotate(' + Math.round(P.angle) + 'deg)';
+      $('#mp-gtxt').textContent = bg.innerText.replace(/Suis la flèche.*$/m, '').replace(/\n+/g, ' · ').trim();
+    } else g.style.display = 'none';
+    $('#mp-voyants').innerHTML = (D.cavalier.urgence ? '<span>🛡️ Chute surveillée</span>' : '<span class="off">⚠️ Pas de contact d\'urgence</span>') + (DIRECT.code ? '<span>📍 Suivi en direct</span>' : '');
+  };
   maj(); MP.minuterie = setInterval(maj, 500);
   const bouger = () => { const b = $('#mp-bloc'); if (b) b.style.transform = `translate(${Math.round(Math.random() * 40 - 20)}px,${Math.round(Math.random() * 80 - 40)}px)`; };
   MP.deplace = setInterval(bouger, 60000);

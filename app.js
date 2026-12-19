@@ -80,13 +80,38 @@ function ajouterCheval() {
   D.autres.push(paquetActif()); poserPaquet({}); sauver();
   toast('Nouveau cheval : remplis sa fiche'); aller('carnet', 'fiche');
 }
-function supprimerCheval() {
-  if (!D.autres.length) return;
-  confirmer('Supprimer ' + nomCheval() + ' avec sa fiche, ses soins et ses séances ?', () => { poserPaquet(D.autres.shift()); sauver(); toast('Cheval supprimé'); aller('ecurie'); }, 'Supprimer');
+/* Suppression d'un cheval : toujours après une confirmation bien claire (pas d'effacement par erreur).
+   i = -1 pour le cheval choisi en ce moment, sinon sa place dans D.autres. */
+function supprimerCheval(i = -1, ensuite) {
+  const seul = !D.autres.length, pk = i < 0 ? paquetActif() : D.autres[i], nom = (pk.cheval && pk.cheval.nom) || 'ce cheval';
+  fenetre(`<h2>Es-tu sûr de vouloir supprimer ${esc(nom)} ?</h2>
+    <p style="margin:0">Sa fiche, ses soins, ses balades, ses records et son journal seront <b>effacés définitivement</b>. On ne pourra pas les récupérer.${seul ? ' Tu repartiras avec une fiche vide, pour un nouveau cheval.' : ''}</p>
+    <div class="rang r2"><button class="btn contour" id="sc-non">Non, le garder</button><button class="btn" id="sc-oui" style="background:var(--rouge,#b3261e);color:#fff">Oui, supprimer</button></div>`, b => {
+    $('#sc-non', b).onclick = fermer;
+    $('#sc-oui', b).onclick = () => {
+      if (i < 0) poserPaquet(seul ? {} : D.autres.shift()); else D.autres.splice(i, 1);
+      sauver(); fermer(); toast(nom + ' a été supprimé'); if (ensuite) ensuite(); else aller('ecurie');
+    };
+  });
+}
+/* Liste de tous les chevaux, avec une poubelle à côté de chacun. */
+function gererChevaux() {
+  const tous = [{ pk: paquetActif(), i: -1 }].concat(D.autres.map((pk, i) => ({ pk, i })));
+  fenetre(`<h2>Mes chevaux</h2>
+    <div class="liste">${tous.map(x => { const c = x.pk.cheval || {}; return `<div style="align-items:center;gap:10px">
+      <span style="display:flex;align-items:center;gap:10px;min-width:0">${c.photo ? `<img src="${esc(c.photo)}" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover;flex:none">` : fer(44)}
+      <span style="min-width:0"><b>${esc(c.nom || 'Sans nom')}</b>${x.i < 0 ? '<br><span class="petit">choisi en ce moment</span>' : ''}</span></span>
+      ${(tous.length > 1 || (x.pk.cheval && x.pk.cheval.nom)) ? `<button class="suppr" data-supch="${x.i}" aria-label="Supprimer ${esc(c.nom || 'ce cheval')}" style="font-size:20px;margin-left:auto">🗑</button>` : ''}</div>`; }).join('')}</div>
+    <button class="btn laiton" id="gc-ajout">+ Ajouter un cheval</button>
+    <button class="btn contour" id="gc-ok">Fermer</button>`, b => {
+    $$('[data-supch]', b).forEach(bt => bt.onclick = () => supprimerCheval(+bt.dataset.supch, () => { rendreEcurie(); gererChevaux(); }));
+    $('#gc-ajout', b).onclick = () => { fermer(); ajouterCheval(); };
+    $('#gc-ok', b).onclick = () => { fermer(); rendreEcurie(); };
+  });
 }
 function choixChevaux() {
-  if (!D.autres.length) return `<div class="section"><button class="btn contour" id="ch-ajout" style="height:44px;font-size:15px">+ Ajouter un autre cheval</button></div>`;
-  return `<div class="section"><h2>Mes chevaux</h2><div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">
+  if (!D.autres.length) return `<div class="section"><div class="rang r2"><button class="btn contour" id="ch-ajout" style="height:44px;font-size:15px">+ Ajouter un cheval</button>${D.cheval.nom ? '<button class="btn contour" id="ch-gerer" style="height:44px;font-size:15px">Gérer mes chevaux</button>' : ''}</div></div>`;
+  return `<div class="section"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Mes chevaux</h2><button class="btn contour" id="ch-gerer" style="width:auto;height:36px;padding:0 14px;font-size:14px">Gérer</button></div><div style="height:8px"></div><div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">
     <span class="puce" style="background:var(--cuir);color:#fff;padding:8px 12px;font-size:14px;white-space:nowrap">${esc(D.cheval.nom || 'Sans nom')}</span>
     ${D.autres.map((o, i) => `<button class="puce" data-cheval="${i}" style="border:0;padding:8px 12px;font-size:14px;white-space:nowrap">${esc((o.cheval && o.cheval.nom) || 'Sans nom')}</button>`).join('')}
     <button class="puce" id="ch-ajout" style="border:1px dashed var(--laiton);background:#fff;padding:8px 12px;font-size:14px;white-space:nowrap">+ Ajouter</button></div></div>`;
@@ -94,6 +119,7 @@ function choixChevaux() {
 function lierChevaux(el) {
   $$('[data-cheval]', el).forEach(b => b.onclick = () => { changerCheval(+b.dataset.cheval); rendreEcurie(); });
   const a = $('#ch-ajout', el); if (a) a.onclick = ajouterCheval;
+  const g = $('#ch-gerer', el); if (g) g.onclick = gererChevaux;
 }
 
 /* ---------- Interface commune ---------- */
@@ -1152,7 +1178,7 @@ function vueFiche() {
     ${proHTML('Maréchal-ferrant', 'marechal', c)}
     ${proHTML('Ostéopathe', 'osteo', c)}
     ${proHTML('Dentiste équin', 'dentiste', c)}`)}
-    ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}
+    ${D.autres.length || c.nom ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">🗑 Supprimer ce cheval</button>' : ''}
     <button class="btn contour" id="c-verscompte" style="font-size:15px">👤 Mon compte : contact d'urgence, sauvegarde…</button>
     <p class="petit" style="margin:6px 0 0;text-align:center">Tagada · © Ducoeur J.</p>
   </div>`;
@@ -1183,7 +1209,7 @@ function vueFiche() {
     D[i.dataset.obj][i.dataset.cle] = v; sauver(); toast('Enregistré'); if (/^(veto|marechal|osteo|dentiste)Tel$/.test(i.dataset.cle)) vueFiche();
   });
   $('#c-photo').onclick = () => $('#fichier-photo').click();
-  const sc = $('#c-supcheval'); if (sc) sc.onclick = supprimerCheval;
+  const sc = $('#c-supcheval'); if (sc) sc.onclick = () => supprimerCheval(-1);
 }
 /* ---------- MON COMPTE (ouvert par le bouton 👤 de l'Écurie) ----------
    Tout ce qui concerne le cavalier et l'application, pas le cheval. */

@@ -188,7 +188,7 @@ function rendreEcurie() {
   $('#ecurie-contenu').innerHTML = `
   <a class="plaque" href="#" id="vers-fiche">
     <div class="avatar">${c.photo ? `<img src="${esc(c.photo)}" alt="">` : fer(64)}</div>
-    <div style="flex:1"><div class="titre" style="font-weight:800;font-size:22px">${esc(c.nom || 'Ton cheval')}</div>
+    <div style="flex:1"><div class="titre" style="font-weight:800;font-size:22px"><span class="nom-or">${esc(c.nom || 'Ton cheval')}${paillettes(16)}</span></div>
     <div style="font-size:13px;color:var(--doux)">${esc(infos || 'Touche ici pour remplir sa fiche')}</div></div>
     <span class="puce">${ch < 75 ? 'En forme' : 'Fatigué'}</span>
   </a>
@@ -223,6 +223,15 @@ function photoCheval(t) {
   const ph = D.cheval && D.cheval.photo;
   if (!ph) return fer(t);
   return `<img src="${esc(ph)}" alt="${esc(nomCheval())}" width="${t}" height="${t}" style="width:${t}px;height:${t}px;border-radius:50%;object-fit:cover;flex:none;border:3px solid #f0c14b;box-shadow:0 2px 8px rgba(0,0,0,.35)">`;
+}
+// Petites paillettes dorées qui scintillent autour du nom du cheval (positions et rythmes au hasard).
+function paillettes(n) {
+  let h = '';
+  for (let i = 0; i < n; i++) {
+    const x = Math.round(Math.random() * 104 - 2), y = Math.round(Math.random() * 130 - 15), t = (5 + Math.random() * 5).toFixed(1);
+    h += `<i class="etoile" style="left:${x}%;top:${y}%;font-size:${t}px;animation-delay:${(Math.random() * 2.2).toFixed(2)}s;animation-duration:${(1.4 + Math.random() * 1.2).toFixed(2)}s">✦</i>`;
+  }
+  return h;
 }
 function fer(t) { return `<img src="img/fer.jpg" alt="" width="${t}" height="${t}" style="width:${t}px;height:${t}px;border-radius:50%;object-fit:cover;flex:none;box-shadow:0 2px 8px rgba(0,0,0,.35)">`; }
 

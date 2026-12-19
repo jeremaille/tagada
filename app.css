@@ -131,3 +131,10 @@ nav#barre svg{width:20px;height:20px}
 
 /* Évite le léger tremblement de la vidéo pendant le zoom lent */
 .photo-entete video{will-change:transform;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+
+/* Nom du cheval dans l'Écurie : or brillant avec un reflet, et de nombreuses petites paillettes */
+.nom-or{position:relative;display:inline-block;background:linear-gradient(100deg,#c8961a 0%,#e6b325 25%,#fff7cc 45%,#ffd84d 55%,#e6b325 75%,#c8961a 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:reflet 2.8s linear infinite;filter:drop-shadow(0 1px 0 rgba(120,80,0,.35))}
+.nom-or .etoile{position:absolute;font-style:normal;line-height:1;color:#ffd23f;text-shadow:0 0 4px #fff3b0,0 0 8px rgba(255,200,40,.8);opacity:0;pointer-events:none;transform:translate(-50%,-50%) scale(.2);animation:scintille 2s ease-in-out infinite}
+@keyframes reflet{0%{background-position:100% 0}100%{background-position:-150% 0}}
+@keyframes scintille{0%,100%{opacity:0;transform:translate(-50%,-50%) scale(.2) rotate(0)}50%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(45deg)}}
+@media (prefers-reduced-motion:reduce){.nom-or{animation:none;background-position:50% 0}.nom-or .etoile{animation:none;opacity:.7}}

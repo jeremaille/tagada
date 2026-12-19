@@ -110,7 +110,7 @@ function gererChevaux() {
   });
 }
 function choixChevaux() {
-  if (!D.autres.length) return `<div class="section"><div class="rang r2"><button class="btn contour" id="ch-ajout" style="height:44px;font-size:15px">+ Ajouter un cheval</button>${D.cheval.nom ? '<button class="btn contour" id="ch-gerer" style="height:44px;font-size:15px">Gérer mes chevaux</button>' : ''}</div></div>`;
+  if (!D.autres.length) return `<div class="section"><div class="rang ${D.cheval.nom ? 'r2' : ''}"><button class="btn contour" id="ch-ajout" style="height:44px;font-size:14px;white-space:nowrap;padding:0 8px">+ Ajouter un cheval</button>${D.cheval.nom ? '<button class="btn contour" id="ch-gerer" style="height:44px;font-size:14px;white-space:nowrap;padding:0 8px">🐴 Mes chevaux</button>' : ''}</div></div>`;
   return `<div class="section"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Mes chevaux</h2><button class="btn contour" id="ch-gerer" style="width:auto;height:36px;padding:0 14px;font-size:14px">Gérer</button></div><div style="height:8px"></div><div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">
     <span class="puce" style="background:var(--cuir);color:#fff;padding:8px 12px;font-size:14px;white-space:nowrap">${esc(D.cheval.nom || 'Sans nom')}</span>
     ${D.autres.map((o, i) => `<button class="puce" data-cheval="${i}" style="border:0;padding:8px 12px;font-size:14px;white-space:nowrap">${esc((o.cheval && o.cheval.nom) || 'Sans nom')}</button>`).join('')}
@@ -220,18 +220,12 @@ function rendreEcurie() {
     <div class="avatar">${c.photo ? `<img src="${esc(c.photo)}" alt="">` : fer(64)}</div>
     <div style="flex:1"><div class="titre" style="font-weight:800;font-size:22px"><span class="nom-or">${esc(c.nom || 'Ton cheval')}${paillettes(16)}</span></div>
     <div style="font-size:13px;color:var(--doux)">${esc(infos || 'Touche ici pour remplir sa fiche')}</div></div>
-    <span class="puce">${ch < 75 ? 'En forme' : 'Fatigué'}</span>
+    <span class="puce" style="white-space:nowrap;background:${ch < 35 ? '#e3efdc' : ch < 75 ? '#fdecc8' : '#f8d7d3'};color:${ch < 35 ? '#2f5233' : ch < 75 ? '#7a4b00' : '#8a1f14'}">${ch < 75 ? 'En forme' : 'Fatigué'} · ${ch} %</span>
   </a>
   ${choixChevaux()}
-  <div class="section" style="display:flex;gap:16px;align-items:center;padding-top:16px">
-    <svg width="132" height="78" viewBox="0 0 132 78" role="img" aria-label="Charge de travail de la semaine : ${ch} %">
-      <path d="M10 70 A56 56 0 0 1 122 70" stroke="#f1e9df" stroke-width="14" fill="none" stroke-linecap="round"/>
-      ${ch > 0 ? `<path d="M10 70 A56 56 0 0 1 ${ex.toFixed(1)} ${ey.toFixed(1)}" stroke="#c9932e" stroke-width="14" fill="none" stroke-linecap="round"/>` : ''}
-      <text x="66" y="66" text-anchor="middle" font-family="Archivo" font-weight="800" font-size="26" fill="#2b1d13">${ch} %</text>
-    </svg>
-    <div><div class="titre" style="font-weight:600;font-size:17px">Charge de la semaine</div><div style="font-size:14px;color:#4f3b2d">${conseil}</div></div>
-  </div>
-  <div class="section"><h2>Que fait-on aujourd'hui ?</h2>
+  <div class="section" style="padding-top:4px"><button id="btn-compte" aria-label="Mon compte">👤 Mon compte <span class="petit">· contact d'urgence, sauvegarde…</span></button></div>
+  <div class="section"><h2 style="margin-bottom:0">Que fait-on aujourd'hui ?</h2>
+    <div class="petit" style="margin:2px 0 10px">${(d => d.charAt(0).toUpperCase() + d.slice(1))(new Date().toLocaleDateString('fr-BE', { weekday: 'long', day: 'numeric', month: 'long' }))}</div>
     <div class="rang r3 modes">
       <a href="#" data-va="balade" class="tuile" style="background-image:url(img/tuile-balade.jpg)"><span>Balade</span></a>
       <a href="#" data-va="parcours" class="tuile" style="background-image:url(img/tuile-parcours.jpg)"><span>Parcours</span></a>
@@ -1323,7 +1317,17 @@ function vueTravail() {
   if (R.actif && R.debut) semaine = Math.min(R.semaines, Math.max(1, Math.floor(-joursAvant(R.debut) / 7) + 1));
   const soins = D.soins.slice().sort((a, b) => a.date < b.date ? 1 : -1);
   const hist = D.sorties.slice(-8).reverse();
-  $('#c-contenu').innerHTML = `<div class="section"><h2>Les 7 derniers jours</h2>
+  const ch = chargeSemaine(), ga = Math.PI * (1 - ch / 100), gx = 66 + 56 * Math.cos(ga), gy = 70 - 56 * Math.sin(ga);
+  const conseil = ch < 35 ? `Semaine légère : ${esc(nomCheval())} est prêt(e) à travailler.` : ch < 75 ? 'Travail modéré. Une balade au pas ou un jour de repos fera du bien.' : 'Semaine chargée : prévois un jour de repos.';
+  $('#c-contenu').innerHTML = `<div class="section" style="display:flex;gap:16px;align-items:center;padding-top:16px">
+    <svg width="132" height="78" viewBox="0 0 132 78" role="img" aria-label="Charge de travail de la semaine : ${ch} %">
+      <path d="M10 70 A56 56 0 0 1 122 70" stroke="#f1e9df" stroke-width="14" fill="none" stroke-linecap="round"/>
+      ${ch > 0 ? `<path d="M10 70 A56 56 0 0 1 ${gx.toFixed(1)} ${gy.toFixed(1)}" stroke="#c9932e" stroke-width="14" fill="none" stroke-linecap="round"/>` : ''}
+      <text x="66" y="66" text-anchor="middle" font-family="Archivo" font-weight="800" font-size="26" fill="#2b1d13">${ch} %</text>
+    </svg>
+    <div><div class="titre" style="font-weight:600;font-size:17px">Charge de la semaine</div><div style="font-size:14px;color:#4f3b2d">${conseil}</div></div>
+  </div>
+  <div class="section"><h2>Les 7 derniers jours</h2>
     <div class="barres" style="grid-template-columns:repeat(7,minmax(0,1fr));height:92px">${parJour.map(j => `<div style="height:${j.min ? Math.max(8, j.min / maxM * 90) : 5}px;background:${cT[j.type]}" title="${Math.round(j.min)} min"></div>`).join('')}</div>
     <div class="barres" style="grid-template-columns:repeat(7,minmax(0,1fr));height:auto;font-size:12px;text-align:center;color:#4f3b2d;margin-top:4px">${parJour.map(j => `<span>${j.d.toLocaleDateString('fr-BE', { weekday: 'short' }).replace('.', '')}<br>${j.min ? Math.round(j.min) + "'" : ''}</span>`).join('')}</div>
     <div class="legende" style="margin-top:8px"><span><i style="background:var(--foret)"></i>Balade</span><span><i style="background:var(--arret)"></i>Repos</span></div></div>

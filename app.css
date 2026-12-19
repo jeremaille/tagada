@@ -175,6 +175,10 @@ nav#barre svg{width:20px;height:20px}
 .champs-photo .champ input{border:2px solid #d9a732}
 
 /* Bouton « Mon compte » en haut de l'Écurie : bien visible, au-dessus de la vidéo */
-#btn-compte{position:relative;display:flex;align-items:center;gap:4px;height:34px;padding:0 12px;border:2px solid #fff1b8;border-radius:20px;background:linear-gradient(135deg,#e6b325,#f0c14b 50%,#c8961a);color:#2b1d13;font:inherit;font-size:14px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:pointer}
+#btn-compte{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;width:100%;height:46px;padding:0 14px;border:2px solid #d9a732;border-radius:14px;background:linear-gradient(135deg,#fff8e0,#f7e2a6);color:#2b1d13;font:inherit;font-size:15px;font-weight:700;box-shadow:inset 0 0 0 1px rgba(255,255,255,.7);cursor:pointer}
+#btn-compte .petit{font-weight:400;color:#6b5a3a}
 #btn-compte.alerte-compte::after{content:"!";position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;background:#c0392b;color:#fff;font-size:12px;line-height:18px;text-align:center;border:2px solid #fff}
 .btn-retour{background:none;border:0;color:#f0c14b;font:inherit;font-size:16px;font-weight:600;padding:4px 0;cursor:pointer}
+
+/* Boutons des chevaux dans l'Écurie : bordure dorée */
+#ch-ajout,#ch-gerer{border:2px solid #d9a732;box-shadow:inset 0 0 0 1px rgba(255,236,170,.6)}

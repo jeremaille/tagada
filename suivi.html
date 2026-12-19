@@ -41,7 +41,7 @@
   <div class="chiffres"><div><b id="c-dist">–</b><span>km</span></div><div><b id="c-duree">–</b><span>durée</span></div><div><b id="c-allure">–</b><span>allure</span></div></div>
   <div class="rang"><a class="btn plein" id="b-maps" target="_blank" rel="noopener">Ouvrir dans Maps</a><a class="btn" id="b-route" target="_blank" rel="noopener">Itinéraire</a></div>
   <button class="btn" id="b-son">🔔 Activer l'alarme sonore en cas de chute</button>
-  <div class="petit">La position se met à jour toute seule, environ toutes les 30 secondes. Garde cette page ouverte.</div>
+  <div class="petit">La position se met à jour toute seule, en direct (toutes les 5 secondes). Garde cette page ouverte.</div>
 </div>
 <script src="lib/leaflet.js"></script>
 <script src="lib/firebase.js"></script>
@@ -128,6 +128,20 @@ function afficher() {
   } else { $('#b-maps').removeAttribute('href'); $('#b-route').removeAttribute('href'); }
 }
 
+/* Le petit cheval glisse en douceur jusqu'à sa nouvelle position (au lieu de sauter). */
+let anim = null, posAff = null;
+function glisser(cible) {
+  if (!posAff || Math.abs(cible[0] - posAff[0]) + Math.abs(cible[1] - posAff[1]) > 0.02) { posAff = cible; point.setLatLng(cible); return; }
+  const dep = posAff.slice(), t0 = performance.now(), duree = 4500;
+  cancelAnimationFrame(anim);
+  const pas = now => {
+    const k = Math.min(1, (now - t0) / duree);
+    posAff = [dep[0] + (cible[0] - dep[0]) * k, dep[1] + (cible[1] - dep[1]) * k];
+    point.setLatLng(posAff);
+    if (k < 1) anim = requestAnimationFrame(pas);
+  };
+  anim = requestAnimationFrame(pas);
+}
 function recevoir(snap) {
   if (!snap.exists()) {
     D = null; const e = $('#etat'); e.className = 'gris';
@@ -140,7 +154,7 @@ function recevoir(snap) {
   if (D.lat != null) pts.push([D.lat, D.lng]);
   trace.setLatLngs(pts);
   if (D.lat != null) {
-    point.setLatLng([D.lat, D.lng]); if (!carte.hasLayer(point)) point.addTo(carte);
+    glisser([D.lat, D.lng]); if (!carte.hasLayer(point)) point.addTo(carte);
     if (premier) { premier = false; if (pts.length > 1) carte.fitBounds(trace.getBounds(), { padding: [30, 30], maxZoom: 16 }); else carte.setView([D.lat, D.lng], 15); }
     else if (!carte.getBounds().pad(-0.15).contains([D.lat, D.lng])) carte.panTo([D.lat, D.lng]);
   }

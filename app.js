@@ -8,7 +8,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const natif = window.Android || null;
-const DIRECT = { code: null, iv: null, trace: [], dernierPt: null, chute: 0 };
+const DIRECT = { code: null, iv: null, trace: [], dernierPt: null, chute: 0, n: 0 };
 /* Garder l'écran allumé : l'application Android le fait elle-même, le site utilise le « Wake Lock » du navigateur. */
 const Ecran = { verrou: null, voulu: false,
   garder(oui) {
@@ -551,16 +551,16 @@ function enregistrerFichier(nom, contenu, type) {
   } catch (e) { toast('Impossible d\'enregistrer le fichier.'); }
 }
 /* ---------- POSITION EN DIRECT ----------
-   Pendant la balade, la position part toutes les 30 secondes dans Firebase (direct/{code}).
+   Pendant la balade, la position part toutes les 5 secondes dans Firebase (direct/{code}).
    Le proche ouvre suivi.html?c=code dans son navigateur, sans installer Tagada.
    Le code est long et tiré au hasard : seul celui qui a le lien peut suivre. */
 function lienDirect() { return 'https://jeremaille.github.io/tagada/suivi.html?c=' + DIRECT.code; }
 function demarrerDirect() {
   if (DIRECT.code) return;
   const a = 'abcdefghijkmnpqrstuvwxyz23456789', r = new Uint8Array(20); crypto.getRandomValues(r);
-  DIRECT.code = Array.from(r, x => a[x % a.length]).join(''); DIRECT.trace = []; DIRECT.dernierPt = null;
+  DIRECT.code = Array.from(r, x => a[x % a.length]).join(''); DIRECT.trace = []; DIRECT.dernierPt = null; DIRECT.n = 0;
   envoyerDirect(true);
-  DIRECT.iv = setInterval(() => envoyerDirect(), 30000);
+  DIRECT.iv = setInterval(() => envoyerDirect(), 5000);   // toutes les 5 secondes : le proche voit le cheval avancer en direct
 }
 function envoyerDirect(etatForce) {
   if (!DIRECT.code || !B.s) return;
@@ -572,14 +572,16 @@ function envoyerDirect(etatForce) {
   /* Après une alerte de chute, l'état reste « chute » chez le proche jusqu'à « Oui, ça va » ou une vraie reprise de la balade (2 min plus tard, à plus de 5 km/h). */
   if (DIRECT.chute && (B.vitesse || 0) > 1.4 && Date.now() - DIRECT.chute > 120000) DIRECT.chute = 0;
   const etat = etatForce === 'fini' ? 'fini' : DIRECT.chute ? 'chute' : B.etat === 'pause' ? 'pause' : 'route';
+  /* Le chemin complet (plus lourd) ne part qu'une fois sur 6 (30 s) ; les autres fois, juste la position. */
+  const complet = etatForce || DIRECT.n++ % 6 === 0;
   const s = B.s, code = DIRECT.code, tr = DIRECT.trace.slice();
   forumDemarrer().then(() => {
     const fb = window.TagadaFirebase;
-    return fb.setDoc(fb.doc(F.db, 'direct', code), {
-      uid: F.uid, cheval: nomCheval(), etat, lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, prec: Math.round(B.precision || 0),
-      tr, dist: Math.round(s.distance || 0), duree: Math.round(s.duree || 0), allure: s.allure || 'arret', debut: s.debut,
-      t: Date.now(), maj: fb.serverTimestamp()
-    });
+    const d = { uid: F.uid, cheval: nomCheval(), etat, lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, prec: Math.round(B.precision || 0),
+      dist: Math.round(s.distance || 0), duree: Math.round(s.duree || 0), allure: s.allure || 'arret', debut: s.debut,
+      t: Date.now(), maj: fb.serverTimestamp() };
+    if (complet) d.tr = tr;
+    return fb.setDoc(fb.doc(F.db, 'direct', code), d, { merge: true });
   }).catch(() => {});
 }
 function arreterDirect() {

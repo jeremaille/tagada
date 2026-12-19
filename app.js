@@ -118,6 +118,7 @@ function aller(nom, sous) {
   if (nom === 'balade') rendreBalade();
   if (nom === 'parcours') rendreParcours();
   if (nom === 'carnet') { if (sous) C.vue = sous; rendreCarnet(); }
+  if (nom === 'compte') rendreCompte();
   if (nom === 'forum') rendreForum(); else forumArreter();
   $('#ecran-' + nom).scrollTop = 0;
 }
@@ -216,6 +217,7 @@ function rendreEcurie() {
   </div>
   <p style="margin:6px 0 18px;text-align:center;font-size:12px;letter-spacing:.3px;color:var(--doux)">Tagada · © Ducoeur J.</p>`;
   $('#vers-fiche').onclick = e => { e.preventDefault(); aller('carnet', 'fiche'); };
+  const bc = $('#btn-compte'); if (bc) { bc.onclick = () => aller('compte'); bc.classList.toggle('alerte-compte', !D.cavalier.urgence); }
   const br = $('#e-rappels'); if (br) br.onclick = activerRappels;
   $$('[data-eagenda]').forEach(b => b.onclick = () => { const x = r[+b.dataset.eagenda]; if (x) ajouterAgenda(x.titre + ' – ' + x.nom, x.date, ''); });
   lierChevaux($('#ecurie-contenu'));
@@ -684,7 +686,7 @@ function alarme(on) {
 }
 function envoyerSOS() {
   const num = (D.cavalier.urgence || '').replace(/[^\d+]/g, '');
-  if (!num) { toast('Ajoute un contact d\'urgence dans le Carnet (onglet Fiche).'); aller('carnet', 'fiche'); return; }
+  if (!num) { toast('Ajoute un contact d\'urgence dans Mon compte (bouton 👤 de l\'Écurie).'); aller('compte'); return; }
   const ll = B.point && B.point.getLatLng();
   const pos = ll && ll.lat ? ` Ma position : https://maps.google.com/?q=${ll.lat.toFixed(5)},${ll.lng.toFixed(5)}` : '';
   const texte = 'Alerte Tagada : j\'ai besoin d\'aide pendant ma balade à cheval.' + pos + (DIRECT.code ? ' Suivi en direct : ' + lienDirect() : '');
@@ -1127,8 +1129,6 @@ function vueFiche() {
   const NOM_COURT = { marechal: 'maréchal', osteo: 'ostéo', dentiste: 'dentiste' };
   const nPros = ['veto', 'marechal', 'osteo', 'dentiste'].filter(x => c[x] || c[x + 'Tel']).length;
   const rPros = prochPro ? NOM_COURT[prochPro[0]] + ' le ' + dateCourte(prochPro[1]) + (prochPro[1] < auj ? ' ⚠️' : '') : nPros ? nPros + ' contact' + (nPros > 1 ? 's' : '') : 'à remplir';
-  const rCav = k.urgence ? 'contact d\'urgence : ' + esc(k.urgenceNom || k.urgence) : '⚠️ pas de contact d\'urgence';
-  const rSauv = (typeof compteActif === 'function' && compteActif()) ? '☁️ sauvegarde en ligne active' : 'pas de sauvegarde en ligne';
   $('#c-contenu').innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:10px">
     <div class="bloc-photo"><button class="photo-cheval${c.photo ? ' remplie' : ''}" id="c-photo" aria-label="${c.photo ? 'Changer la photo du cheval' : 'Ajouter une photo du cheval'}">${c.photo ? `<img src="${esc(c.photo)}" alt="">` : '<span class="vide"><span style="font-size:34px">📷</span><b>Ajouter une photo de mon cheval</b><span class="petit">Touche ici pour la choisir</span></span>'}</button>
     <div class="champs-photo">${champ('Nom du cheval', 'nom', c)}${champ('Race', 'race', c)}</div></div>
@@ -1152,21 +1152,13 @@ function vueFiche() {
     ${proHTML('Maréchal-ferrant', 'marechal', c)}
     ${proHTML('Ostéopathe', 'osteo', c)}
     ${proHTML('Dentiste équin', 'dentiste', c)}`)}
-    ${rubrique('cavalier', '👤', 'Toi, le cavalier', rCav, `<div class="rang r2">${champ('Ta taille (cm)', 'taille', k, { obj: 'cavalier', mode: 'numeric', ph: 'ex. 178' })}${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}</div>
-    <b style="margin-top:4px">Contact d'urgence</b>
-    <div class="rang r2">${champ('Nom', 'urgenceNom', k, { obj: 'cavalier', ph: 'ex. ma femme' })}${champ('Téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}</div>
-    <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, une alarme sonne et l'application te demande si tout va bien. Sans réponse après 30 secondes, le SMS avec ta position s'ouvre tout prêt : il suffit d'appuyer sur Envoyer.</p>`)}
-    ${rubrique('sauvegarde', '☁️', 'Sauvegarde et compte', rSauv, `<div id="c-compte">${compteHTML()}</div>
-    <div class="rang r2"><button class="btn contour" id="c-export" style="font-size:15px">Sauvegarder mes données</button><button class="btn contour" id="c-import" style="font-size:15px">Restaurer</button></div>
-    <button class="btn contour" id="c-codepoche" style="font-size:15px">Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
-    <button class="btn contour" id="c-ident" style="font-size:15px">Mon identifiant Tagada${estAdmin() ? ' (administrateur ✓)' : ''}</button>
-    ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}`)}
+    ${D.autres.length ? '<button class="btn contour" id="c-supcheval" style="font-size:15px;color:var(--rouge);border-color:var(--rouge)">Supprimer ce cheval</button>' : ''}
+    <button class="btn contour" id="c-verscompte" style="font-size:15px">👤 Mon compte : contact d'urgence, sauvegarde…</button>
     <p class="petit" style="margin:6px 0 0;text-align:center">Tagada · © Ducoeur J.</p>
   </div>`;
   $$('#c-contenu details.rubrique').forEach(d => d.ontoggle = () => { if (d.open) RUB_OUVERTES.add(d.dataset.rub); else RUB_OUVERTES.delete(d.dataset.rub); });
-  const ci = $('#c-ident'); if (ci) ci.onclick = montrerIdentifiant;
+  $('#c-verscompte').onclick = () => aller('compte');
   const rz = $('#c-rzrec'); if (rz) rz.onclick = () => confirmer(`Remettre à zéro tous les records de ${nomCheval()} ? Ils repartiront de la prochaine balade.`, () => { delete D.cheval.records; sauver(); toast('Records remis à zéro'); rendreCarnet(); }, 'Remettre à zéro');
-  lierCompte();
   $$('#c-contenu [data-cle]').forEach(i => i.onchange = () => {
     let v = i.value; if (i.dataset.cle === 'poids' && i.dataset.obj === 'cavalier') v = parseFloat(v.replace(',', '.')) || 75;
     const c0 = D.cheval;
@@ -1192,9 +1184,44 @@ function vueFiche() {
   });
   $('#c-photo').onclick = () => $('#fichier-photo').click();
   const sc = $('#c-supcheval'); if (sc) sc.onclick = supprimerCheval;
-  $('#c-codepoche').onclick = () => choisirCodePoche(() => rendreCarnet());
+}
+/* ---------- MON COMPTE (ouvert par le bouton 👤 de l'Écurie) ----------
+   Tout ce qui concerne le cavalier et l'application, pas le cheval. */
+function rendreCompte() {
+  const k = D.cavalier, el = $('#ecran-compte');
+  el.innerHTML = `<div class="entete" style="padding:14px 16px 16px"><button class="btn-retour" id="cp-retour">‹ Retour</button><h1 style="margin:8px 0 0">👤 Mon compte</h1><div class="sur">Ce qui te concerne, toi et l'application</div></div>
+  <div class="section" style="display:flex;flex-direction:column;gap:10px">
+    <div class="rubrique" style="padding:14px;display:flex;flex-direction:column;gap:10px">
+      <b style="font-size:17px">👤 Toi, le cavalier</b>
+      <div class="rang r2">${champ('Ta taille (cm)', 'taille', k, { obj: 'cavalier', mode: 'numeric', ph: 'ex. 178' })}${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}</div>
+      <b style="margin-top:4px">Contact d'urgence</b>
+      <div class="rang r2">${champ('Nom', 'urgenceNom', k, { obj: 'cavalier', ph: 'ex. ma femme' })}${champ('Téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}</div>
+      ${k.urgence ? '' : '<div class="alerte" style="font-size:14px">⚠️ Sans contact d\'urgence, la détection de chute ne fonctionne pas.</div>'}
+      <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, une alarme sonne et l'application te demande si tout va bien. Sans réponse après 30 secondes, le SMS avec ta position s'ouvre tout prêt : il suffit d'appuyer sur Envoyer.</p>
+    </div>
+    <div class="rubrique" style="padding:14px;display:flex;flex-direction:column;gap:10px">
+      <b style="font-size:17px">☁️ Sauvegarde et compte</b>
+      <div id="c-compte">${compteHTML()}</div>
+      <div class="rang r2"><button class="btn contour" id="c-export" style="font-size:15px">Sauvegarder mes données</button><button class="btn contour" id="c-import" style="font-size:15px">Restaurer</button></div>
+    </div>
+    <div class="rubrique" style="padding:14px;display:flex;flex-direction:column;gap:10px">
+      <b style="font-size:17px">⚙️ Réglages</b>
+      <button class="btn contour" id="c-codepoche" style="font-size:15px">🔒 Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
+      <button class="btn contour" id="c-ident" style="font-size:15px">🆔 Mon identifiant Tagada${estAdmin() ? ' (administrateur ✓)' : ''}</button>
+    </div>
+    <p class="petit" style="margin:6px 0 0;text-align:center">Tagada · © Ducoeur J.</p>
+  </div>`;
+  $('#cp-retour').onclick = () => aller('ecurie');
+  $('#c-ident').onclick = montrerIdentifiant;
+  $('#c-codepoche').onclick = () => choisirCodePoche(() => rendreCompte());
   $('#c-export').onclick = () => enregistrerFichier('tagada-sauvegarde-' + aujourdHui() + '.json', JSON.stringify(D), 'application/json');
   $('#c-import').onclick = () => $('#fichier-sauvegarde').click();
+  lierCompte();
+  $$('#ecran-compte [data-cle]').forEach(i => i.onchange = () => {
+    let v = i.value; if (i.dataset.cle === 'poids') v = parseFloat(v.replace(',', '.')) || 75;
+    D.cavalier[i.dataset.cle] = v; sauver(); toast('Enregistré');
+    if (i.dataset.cle === 'urgence') rendreCompte();
+  });
 }
 $('#fichier-photo').onchange = e => {
   const f = e.target.files[0]; if (!f) return;
@@ -1206,7 +1233,7 @@ $('#fichier-photo').onchange = e => {
 };
 $('#fichier-sauvegarde').onchange = e => {
   const f = e.target.files[0]; if (!f) return;
-  const r = new FileReader(); r.onload = () => { try { const x = JSON.parse(r.result); if (!x || !x.cheval) throw 0; confirmer('Remplacer les données actuelles par cette sauvegarde ?', () => { localStorage.setItem(CLE, JSON.stringify(x)); charger(); toast('Sauvegarde restaurée'); rendreCarnet(); }, 'Remplacer'); } catch (er) { toast('Ce fichier n\'est pas une sauvegarde Tagada.'); } };
+  const r = new FileReader(); r.onload = () => { try { const x = JSON.parse(r.result); if (!x || !x.cheval) throw 0; confirmer('Remplacer les données actuelles par cette sauvegarde ?', () => { localStorage.setItem(CLE, JSON.stringify(x)); charger(); toast('Sauvegarde restaurée'); aller('ecurie'); }, 'Remplacer'); } catch (er) { toast('Ce fichier n\'est pas une sauvegarde Tagada.'); } };
   r.readAsText(f); e.target.value = '';
 };
 /* ---------- JOURNAL DE SOINS ----------

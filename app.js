@@ -1368,6 +1368,7 @@ function rendreCompte() {
     </div>
     <div class="rubrique" style="padding:14px;display:flex;flex-direction:column;gap:10px">
       <b style="font-size:17px">⚙️ Réglages</b>
+      ${natif && natif.configurerNotif ? `<label style="display:flex;gap:10px;align-items:center;font-size:15px"><input type="checkbox" id="c-notifforum" style="width:22px;height:22px" ${D.reglages.notifForum !== false ? 'checked' : ''}> 🔔 Me prévenir des nouveaux messages du forum</label>` : ''}
       <button class="btn contour" id="c-codepoche" style="font-size:15px">🔒 Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
       <button class="btn contour" id="c-ident" style="font-size:15px">🆔 Mon identifiant Tagada${estAdmin() ? ' (administrateur ✓)' : ''}</button>
     </div>
@@ -1375,6 +1376,7 @@ function rendreCompte() {
   </div>`;
   $('#cp-retour').onclick = () => aller('ecurie');
   $('#c-ident').onclick = montrerIdentifiant;
+  const nf = $('#c-notifforum'); if (nf) nf.onchange = () => { D.reglages.notifForum = nf.checked; sauver(); configurerNotifForum(); toast(nf.checked ? 'Tu seras prévenu des nouveaux messages' : 'Notifications du forum coupées'); };
   $('#c-codepoche').onclick = () => choisirCodePoche(() => rendreCompte());
   $('#c-export').onclick = () => enregistrerFichier('tagada-sauvegarde-' + aujourdHui() + '.json', JSON.stringify(D), 'application/json');
   $('#c-import').onclick = () => $('#fichier-sauvegarde').click();
@@ -1730,6 +1732,8 @@ function forumEcouter() {
         .filter(m => !m.cree || !m.cree.toMillis || m.cree.toMillis() >= limiteDate).reverse();
       forumEtat(snap.metadata.fromCache && !navigator.onLine ? 'Hors ligne · derniers messages connus' : 'En direct · ' + F.messages.length + ' message' + (F.messages.length > 1 ? 's' : ''));
       forumListe();
+      /* Messages lus : Crinière ne les annoncera pas en notification. */
+      try { const m = F.messages[F.messages.length - 1]; if (natif && natif.messagesVus && m && m.cree && m.cree.toMillis) natif.messagesVus(m.cree.toMillis()); } catch (e) {}
     }, () => forumEtat('Connexion impossible pour l\'instant'));
   }).catch(() => forumEtat(navigator.onLine ? 'Connexion au forum impossible' : 'Pas de connexion internet'));
 }
@@ -2393,6 +2397,18 @@ charger();
 aller('ecurie');
 setTimeout(() => verifierRappels(), 2500);
 if (D.reglages.compte) setTimeout(() => forumDemarrer().catch(() => {}), 1500);
+/* Notifications du forum (application Android) : Crinière vérifie le forum toutes les 15 minutes, même fermée. */
+function configurerNotifForum() {
+  if (!natif || !natif.configurerNotif) return;
+  forumDemarrer().then(() => {
+    const u = F.auth && F.auth.currentUser; if (!u || !u.refreshToken) return;
+    natif.configurerNotif(JSON.stringify({ apiKey: FIREBASE.apiKey, projet: FIREBASE.projectId, refresh: u.refreshToken, uid: F.uid, actif: D.reglages.notifForum !== false }));
+  }).catch(() => {});
+}
+setTimeout(configurerNotifForum, 3000);
+/* Une notification du forum touchée : on ouvre directement le forum. */
+window.__ouvrirEcranNatif = () => { try { const e = natif && natif.ecranDemande && natif.ecranDemande(); if (e === 'forum') aller('forum'); } catch (er) {} };
+setTimeout(window.__ouvrirEcranNatif, 800);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) verifierRappels(); });
 /* Vidéo du cheval à l'accueil : immobile si le téléphone demande moins d'animations. */
 { const v = $('#video-cheval'), mq = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)');

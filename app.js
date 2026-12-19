@@ -1505,8 +1505,27 @@ function entrerModePoche() {
       <div id="mp-guide" style="display:none"><div id="mp-fl"><svg viewBox="0 0 24 24" width="30" height="30"><path d="M12 2l6 18-6-4-6 4z" fill="#f0c14b"/></svg></div><div id="mp-gtxt"></div></div>
       <div id="mp-voyants"></div>
       <div id="mp-msg">${natif ? 'La détection de chute reste active.' : '🔒 Ne verrouille pas ton téléphone.'}<br>Appuie 3 secondes sur l'écran pour revenir.</div></div>
+    <button id="mp-voix" aria-label="Couper ou remettre la voix"></button>
     <div id="mp-anneau"></div>`;
   document.body.appendChild(el); MP.el = el;
+  /* Bouton de la voix : appui de 2 secondes (évite de le changer par erreur en poche). */
+  const bv = $('#mp-voix', el);
+  const libVoix = () => { bv.innerHTML = `<i class="ico-voix"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>${D.reglages.voix ? '<path d="M16 9a4 4 0 010 6M18.5 6.5a7.5 7.5 0 010 11"/>' : '<path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>'}</svg></i><span>${D.reglages.voix ? 'Voix activée' : 'Voix coupée'}<br><small>appui 2 s pour ${D.reglages.voix ? 'couper' : 'remettre'}</small></span>`; bv.classList.toggle('off', !D.reglages.voix); };
+  libVoix();
+  /* Pendant l'appui, un anneau doré se remplit autour du haut-parleur : on voit que ça charge. */
+  let tVoix = null, finVoix = false;
+  bv.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation(); finVoix = false;
+    bv.classList.remove('appui'); void bv.offsetWidth; bv.classList.add('appui');
+    tVoix = setTimeout(() => { tVoix = null; finVoix = true; bv.classList.remove('appui'); navigator.vibrate?.(80);
+      D.reglages.voix = !D.reglages.voix; sauver(); parler(D.reglages.voix ? 'Voix activée.' : 'Voix coupée.', true); libVoix(); }, 2000);
+  }, { passive: false });
+  const relacheVoix = e => {
+    e.stopPropagation(); bv.classList.remove('appui');
+    if (tVoix) { clearTimeout(tVoix); tVoix = null;
+      if (!finVoix) { const sm = bv.querySelector('small'); if (sm) { sm.textContent = 'garde le doigt 2 secondes'; sm.style.color = '#f0c14b'; setTimeout(libVoix, 2500); } } }
+  };
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => bv.addEventListener(t, relacheVoix));
   const stop = e => { e.preventDefault(); e.stopPropagation(); };
   ['click', 'touchmove', 'contextmenu', 'wheel'].forEach(t => el.addEventListener(t, stop, { passive: false }));
   el.addEventListener('pointerdown', e => { stop(e); maintenir(e, 3000, () => clavierPoche()); }, { passive: false });

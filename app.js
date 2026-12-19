@@ -1102,8 +1102,8 @@ function rendreCarnet() {
 function vueFiche() {
   const c = D.cheval, k = D.cavalier;
   $('#c-contenu').innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:12px">
-    <div style="display:flex;gap:12px;align-items:center"><button class="photo" id="c-photo" aria-label="Choisir une photo du cheval">${c.photo ? `<img src="${esc(c.photo)}" alt="">` : 'Photo du cheval'}</button>
-      <div style="flex:1;display:flex;flex-direction:column;gap:8px">${champ('Nom du cheval', 'nom', c)}${champ('Race', 'race', c)}</div></div>
+    <button class="photo-cheval${c.photo ? ' remplie' : ''}" id="c-photo" aria-label="${c.photo ? 'Changer la photo du cheval' : 'Ajouter une photo du cheval'}">${c.photo ? `<img src="${esc(c.photo)}" alt=""><span class="changer">📷 Changer la photo</span>` : '<span class="vide"><span style="font-size:34px">📷</span><b>Ajouter une photo de mon cheval</b><span class="petit">Touche ici pour la choisir</span></span>'}</button>
+    <div class="rang r2">${champ('Nom du cheval', 'nom', c)}${champ('Race', 'race', c)}</div>
     <div class="rang r2">
       <label class="champ">Sexe<select data-obj="cheval" data-cle="sexe">${['', 'Jument', 'Hongre', 'Étalon'].map(s => `<option ${c.sexe === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
       ${champ('Né(e) le', 'naissance', c, { type: 'date' })}
@@ -1158,7 +1158,9 @@ function vueFiche() {
 $('#fichier-photo').onchange = e => {
   const f = e.target.files[0]; if (!f) return;
   const img = new Image(); const url = URL.createObjectURL(f);
-  img.onload = () => { const t = 320, cv = document.createElement('canvas'), s = Math.min(img.width, img.height); cv.width = cv.height = t; cv.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, t, t); D.cheval.photo = cv.toDataURL('image/jpeg', 0.82); URL.revokeObjectURL(url); sauver(); vueFiche(); };
+  img.onload = () => { /* photo rectangulaire 4/3 (640 × 480), recadrée au centre */
+    const W = 640, H = 480, cv = document.createElement('canvas'), k = Math.max(W / img.width, H / img.height), sw = W / k, sh = H / k;
+    cv.width = W; cv.height = H; cv.getContext('2d').drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, W, H); D.cheval.photo = cv.toDataURL('image/jpeg', 0.82); URL.revokeObjectURL(url); sauver(); vueFiche(); };
   img.src = url; e.target.value = '';
 };
 $('#fichier-sauvegarde').onchange = e => {

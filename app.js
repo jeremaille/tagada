@@ -40,7 +40,7 @@ function distanceGPS(a, b) { const R = 6371000, r = Math.PI / 180; const dLat = 
 /* ---------- Données ---------- */
 const VIDE = {
   version: 1,
-  cavalier: { poids: 75, urgence: '', urgenceNom: '' },
+  cavalier: { poids: 75, taille: '', urgence: '', urgenceNom: '' },
   cheval: { nom: '', race: '', sexe: '', naissance: '', taille: '', poids: '', robe: '', puce: '', proprio: '', proprioTel: '', photo: '', vaccin: '', vaccinProchain: '', vermifuge: '', vermifugeProchain: '', vermifugeMarque: '', vermifugeMarquePrec: '', veto: '', vetoTel: '', marechal: '', marechalTel: '', osteo: '', osteoTel: '', dentiste: '', dentisteTel: '', marechalDer: '', marechalProch: '', osteoDer: '', osteoProch: '', dentisteDer: '', dentisteProch: '', santeAllergies: '', santeTraitements: '', santeBlessures: '' },
   reprise: { actif: false, debut: '', semaines: 6, consigne: '' },
   soins: [], sorties: [], parcours: [], concours: [], itineraires: [], autres: [], journal: [],
@@ -1152,8 +1152,9 @@ function vueFiche() {
     ${proHTML('Maréchal-ferrant', 'marechal', c)}
     ${proHTML('Ostéopathe', 'osteo', c)}
     ${proHTML('Dentiste équin', 'dentiste', c)}`)}
-    ${rubrique('cavalier', '👤', 'Toi, le cavalier', rCav, `<div class="rang r2">${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}${champ('Contact d\'urgence : nom', 'urgenceNom', k, { obj: 'cavalier' })}</div>
-    ${champ('Contact d\'urgence : téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}
+    ${rubrique('cavalier', '👤', 'Toi, le cavalier', rCav, `<div class="rang r2">${champ('Ta taille (cm)', 'taille', k, { obj: 'cavalier', mode: 'numeric', ph: 'ex. 178' })}${champ('Ton poids (kg)', 'poids', k, { obj: 'cavalier', mode: 'numeric' })}</div>
+    <b style="margin-top:4px">Contact d'urgence</b>
+    <div class="rang r2">${champ('Nom', 'urgenceNom', k, { obj: 'cavalier', ph: 'ex. ma femme' })}${champ('Téléphone', 'urgence', k, { obj: 'cavalier', type: 'tel', ph: '04xx xx xx xx' })}</div>
     <p class="petit" style="margin:0">Avec un contact d'urgence, la balade surveille les chutes : après un choc suivi de 20 secondes sans mouvement, une alarme sonne et l'application te demande si tout va bien. Sans réponse après 30 secondes, le SMS avec ta position s'ouvre tout prêt : il suffit d'appuyer sur Envoyer.</p>`)}
     ${rubrique('sauvegarde', '☁️', 'Sauvegarde et compte', rSauv, `<div id="c-compte">${compteHTML()}</div>
     <div class="rang r2"><button class="btn contour" id="c-export" style="font-size:15px">Sauvegarder mes données</button><button class="btn contour" id="c-import" style="font-size:15px">Restaurer</button></div>

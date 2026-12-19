@@ -168,3 +168,8 @@ nav#barre svg{width:20px;height:20px}
 .rubrique[open] .r-fl{transform:rotate(90deg)}
 .rubrique[open] summary{border-bottom:1px solid #efe6da}
 .rubrique .r-corps{padding:12px 14px 14px;display:flex;flex-direction:column;gap:10px}
+
+/* Cadres dorés de la Fiche : rubriques, nom et race */
+.rubrique{border:2px solid #d9a732;box-shadow:inset 0 0 0 1px rgba(255,236,170,.6),0 1px 4px rgba(74,46,28,.12)}
+.rubrique[open] summary{border-bottom:1px solid #f0dca0}
+.champs-photo .champ input{border:2px solid #d9a732}

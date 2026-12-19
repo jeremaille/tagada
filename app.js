@@ -1102,7 +1102,7 @@ function rendreCarnet() {
 function vueFiche() {
   const c = D.cheval, k = D.cavalier;
   $('#c-contenu').innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:12px">
-    <div class="bloc-photo"><button class="photo-cheval${c.photo ? ' remplie' : ''}" id="c-photo" aria-label="${c.photo ? 'Changer la photo du cheval' : 'Ajouter une photo du cheval'}">${c.photo ? `<img src="${esc(c.photo)}" alt=""><span class="changer">📷 Changer la photo</span>` : '<span class="vide"><span style="font-size:34px">📷</span><b>Ajouter une photo de mon cheval</b><span class="petit">Touche ici pour la choisir</span></span>'}</button>
+    <div class="bloc-photo"><button class="photo-cheval${c.photo ? ' remplie' : ''}" id="c-photo" aria-label="${c.photo ? 'Changer la photo du cheval' : 'Ajouter une photo du cheval'}">${c.photo ? `<img src="${esc(c.photo)}" alt="">` : '<span class="vide"><span style="font-size:34px">📷</span><b>Ajouter une photo de mon cheval</b><span class="petit">Touche ici pour la choisir</span></span>'}</button>
     <div class="champs-photo">${champ('Nom du cheval', 'nom', c)}${champ('Race', 'race', c)}</div></div>
     <div class="rang r2">
       <label class="champ">Sexe<select data-obj="cheval" data-cle="sexe">${['', 'Jument', 'Hongre', 'Étalon'].map(s => `<option ${c.sexe === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>

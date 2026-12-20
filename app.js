@@ -423,9 +423,22 @@ function rendreBalade() {
   if (!$('#carte', el)) {
     el.innerHTML = `<div style="position:relative"><div id="carte"></div>
       <button id="recentrer" aria-label="Me recentrer" style="position:absolute;left:12px;bottom:34px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4a2e1c" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></div>
-      <button id="b-repere" aria-label="Ajouter un point utile" style="position:absolute;left:12px;top:12px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);font-size:22px">📍</button></div>
+      <button id="b-repere" aria-label="Ajouter un point utile" style="position:absolute;left:12px;top:12px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);font-size:22px">📍</button>
+      <button id="b-legende" aria-label="Légende de la carte" style="position:absolute;left:12px;top:66px;z-index:500;width:46px;height:46px;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);font-size:20px;font-weight:800;color:#4a2e1c">ℹ️</button>
+      <div id="legende-carte" hidden>
+        <b>Légende</b>
+        <div><i style="height:6px;background:#d62828;box-shadow:0 0 0 2.5px #fff,0 0 0 3.5px #ccc"></i>Le parcours que tu suis</div>
+        <div><i style="height:0;border-top:4px dotted #1e6fd9"></i>Chemin pour rejoindre le parcours</div>
+        <div><i style="height:3px;background:#e06a1f"></i>Itinéraires des membres</div>
+        <div><i style="height:4px;background:#7b3fbf"></i>Pistes cavalières balisées</div>
+        <div><span class="leg-pt"></span>Toi</div>
+        <div><span style="width:34px;text-align:center">📍</span>Points utiles (eau, danger…)</div>
+        <button class="btn contour" id="legende-ok" style="height:38px;font-size:14px;margin-top:4px">Fermer</button>
+      </div></div>
       <div id="balade-panneau"></div>`;
     $('#b-repere').onclick = ajouterRepere;
+    $('#b-legende').onclick = () => { const l = $('#legende-carte'); l.hidden = !l.hidden; };
+    $('#legende-ok').onclick = () => { $('#legende-carte').hidden = true; };
     $('#recentrer').onclick = () => { B.suivre = true; const ll = B.point.getLatLng(); if (ll.lat && B.carte.hasLayer(B.point)) B.carte.setView(ll, Math.max(B.carte.getZoom(), 15)); /* hors balade : on redemande toujours la position, avec un message qui donne la précision */ if (B.watch == null) localiser(true); else toast('Position GPS : ±' + Math.round(B.precision || 0) + ' m'); };
     setTimeout(initCarte, 30);
   } else if (B.carte) setTimeout(() => B.carte.invalidateSize(), 30);
@@ -436,7 +449,7 @@ function panneauBalade() {
   if (B.etat === 'pret') {
     const dern = D.sorties.filter(s => s.type === 'balade').slice(-3).reverse();
     p.innerHTML = `<div class="section" style="display:flex;flex-direction:column;gap:12px">
-      ${P.guide ? `<div class="alerte" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span><strong>Parcours à suivre :</strong><br>${esc(P.guide.nom)} · ${km(P.guide.distance)} km</span><button class="btn contour" id="g-stop" style="width:auto;height:40px;font-size:14px">Retirer</button></div>` : `<button class="btn contour" id="g-choisir" style="height:44px;font-size:15px">Suivre un parcours enregistré</button>`}
+      ${P.guide ? `<div class="alerte cadre-or" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span><strong>Parcours à suivre :</strong><br>${esc(P.guide.nom)} · ${km(P.guide.distance)} km</span><button class="btn contour" id="g-stop" style="width:auto;height:40px;font-size:14px">Retirer</button></div>` : `<button class="btn contour" id="g-choisir" style="height:44px;font-size:15px">Suivre un parcours enregistré</button>`}
       <div id="b-meteo" class="carte-blanche" style="font-size:15px">⛅ Météo : chargement…</div>
       <div id="b-voyant" class="voyant-gps"></div>
       <button class="btn foret" id="partir">Partir avec ${esc(nomCheval())}</button>
@@ -916,6 +929,56 @@ $('#fichier-gpx').onchange = e => {
   };
   r.readAsText(f); e.target.value = '';
 };
+/* ---------- Recherche, filtres et favoris des listes de parcours ----------
+   Le filtrage se fait sans redessiner l'écran (la recherche garde le clavier ouvert). */
+const FILTRE = { texte: '', fav: false, pres: false, dist: '' };
+function favoris() { if (!Array.isArray(D.reglages.favoris)) D.reglages.favoris = []; return D.reglages.favoris; }
+function ici() { return B.pos || PC.ici || null; }
+function barreFiltres() {
+  const ch = (cle, txt, on) => `<button class="puce-filtre${on ? ' on' : ''}" data-filtre="${cle}">${txt}</button>`;
+  return `<div class="barre-filtres">
+    <label class="recherche-parcours">🔍<input type="search" id="f-texte" placeholder="Rechercher un parcours (ex. Chimay, lacs…)" value="${esc(FILTRE.texte)}" autocomplete="off"></label>
+    <div class="puces-filtres">${ch('fav', '⭐ Favoris', FILTRE.fav)}${ch('pres', '📍 Près de moi', FILTRE.pres)}${ch('d1', '&lt; 10 km', FILTRE.dist === 'd1')}${ch('d2', '10–20 km', FILTRE.dist === 'd2')}${ch('d3', '&gt; 20 km', FILTRE.dist === 'd3')}</div>
+    <div class="petit" id="f-compte"></div></div>`;
+}
+function attrsParcours(cle, nom, distance, depart) {
+  const p = ici(), loin = p && depart ? distanceGPS(p, depart) : null;
+  return `data-fnom="${esc((nom || '').toLowerCase())}" data-fkm="${(distance || 0) / 1000}" data-floin="${loin == null ? '' : loin / 1000}" data-ffav="${favoris().includes(cle) ? 1 : 0}"`;
+}
+function etoile(cle) { const f = favoris().includes(cle); return `<button class="etoile-fav${f ? ' on' : ''}" data-fav="${esc(cle)}" aria-label="${f ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${f ? '★' : '☆'}</button>`; }
+/* Favoris d'abord, puis du plus proche au plus loin. */
+function trierParcours(liste, cle, depart) {
+  const p = ici(), fav = favoris();
+  return liste.map(x => ({ x, f: fav.includes(cle(x)) ? 0 : 1, d: p && depart(x) ? distanceGPS(p, depart(x)) : 1e12 }))
+    .sort((a, b) => a.f - b.f || a.d - b.d).map(o => o.x);
+}
+function appliquerFiltres(el) {
+  const t = FILTRE.texte.trim().toLowerCase(); let n = 0, tot = 0;
+  $$('[data-fnom]', el).forEach(c => {
+    tot++;
+    const kmv = +c.dataset.fkm, loin = c.dataset.floin === '' ? null : +c.dataset.floin;
+    const ok = (!t || c.dataset.fnom.includes(t)) && (!FILTRE.fav || c.dataset.ffav === '1') && (!FILTRE.pres || (loin != null && loin <= 15))
+      && (FILTRE.dist !== 'd1' || kmv < 10) && (FILTRE.dist !== 'd2' || (kmv >= 10 && kmv <= 20)) && (FILTRE.dist !== 'd3' || kmv > 20);
+    c.style.display = ok ? '' : 'none'; if (ok) n++;
+  });
+  const cpt = $('#f-compte', el);
+  if (cpt) cpt.textContent = tot ? (n === tot ? tot + ' parcours' : n + ' parcours sur ' + tot) + (FILTRE.pres && !ici() ? ' · position inconnue pour « Près de moi »' : '') : '';
+}
+function lierFiltres(el, redessiner) {
+  const inp = $('#f-texte', el); if (inp) inp.oninput = () => { FILTRE.texte = inp.value; appliquerFiltres(el); };
+  $$('[data-filtre]', el).forEach(b => b.onclick = () => {
+    const k = b.dataset.filtre;
+    if (k === 'fav' || k === 'pres') FILTRE[k] = !FILTRE[k]; else FILTRE.dist = FILTRE.dist === k ? '' : k;
+    $$('[data-filtre]', el).forEach(x => { const kk = x.dataset.filtre; x.classList.toggle('on', kk === 'fav' ? FILTRE.fav : kk === 'pres' ? FILTRE.pres : FILTRE.dist === kk); });
+    appliquerFiltres(el);
+  });
+  $$('[data-fav]', el).forEach(b => b.onclick = () => {
+    const f = favoris(), i = f.indexOf(b.dataset.fav);
+    if (i >= 0) f.splice(i, 1); else f.push(b.dataset.fav);
+    sauver(); toast(i >= 0 ? 'Retiré des favoris' : 'Ajouté aux favoris ⭐'); redessiner();
+  });
+  appliquerFiltres(el);
+}
 function ongletsParcours(actif) {
   const sur = actif === 'tous' ? 'Balades partagées par les membres' : actif === 'officiel' ? 'Itinéraires équestres balisés' : 'Balades enregistrées et reçues';
   const bo = (cle, txt) => `<button class="btn ${actif === cle ? 'laiton' : 'contour'}" data-onglet="${cle}" style="height:auto;min-height:48px;font-size:13px;line-height:1.15;padding:4px 6px">${txt}</button>`;
@@ -926,14 +989,15 @@ function lierOnglets(el) { $$('[data-onglet]', el).forEach(b => b.onclick = () =
 function rendreParcours() {
   if (P.onglet === 'tous') { rendreCommunaute(); return; }
   if (P.onglet === 'officiel') { rendrePistes(); return; }
-  const el = $('#ecran-parcours'), liste = D.itineraires.slice().reverse();
+  const el = $('#ecran-parcours'), liste = trierParcours(D.itineraires.slice().reverse(), it => it.id, it => it.trace && it.trace[0]);
   el.innerHTML = `${ongletsParcours('mes')}
     <div class="section" style="display:flex;flex-direction:column;gap:12px">
-      ${P.guide ? `<div class="alerte"><strong>Parcours suivi :</strong> ${esc(P.guide.nom)} <button class="btn contour" id="p-stop" style="height:40px;margin-top:8px;font-size:14px">Ne plus suivre</button></div>` : ''}
-      ${liste.length ? liste.map(it => `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
-          <div><div class="titre" style="font-weight:800;font-size:18px">${esc(it.nom)}</div>
-          <div class="petit">${km(it.distance)} km · ${dateFr(it.date)}${String(it.source || '').startsWith('osm-') ? ' · piste officielle' : it.auteur ? ' · de ' + esc(it.auteur) : it.recu ? ' · reçu' : ''}${it.publie ? ' · partagé ✓' : ''}</div>
-          ${it.note ? `<div style="font-size:14px;color:#4f3b2d;margin-top:4px">${esc(it.note)}</div>` : ''}</div>
+      ${P.guide ? `<div class="alerte cadre-or"><strong>Parcours suivi :</strong> ${esc(P.guide.nom)} <button class="btn contour" id="p-stop" style="height:40px;margin-top:8px;font-size:14px">Ne plus suivre</button></div>` : ''}
+      ${liste.length > 1 ? barreFiltres() : ''}
+      ${liste.length ? liste.map(it => `<div class="carte-blanche" ${attrsParcours(it.id, it.nom, it.distance, it.trace && it.trace[0])} style="display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1;min-width:0"><div class="titre" style="font-weight:800;font-size:18px">${esc(it.nom)}</div>
+          <div class="petit">${km(it.distance)} km${ici() && it.trace && it.trace[0] ? ' · à ' + km(distanceGPS(ici(), it.trace[0])) + ' km de toi' : ''} · ${dateFr(it.date)}${String(it.source || '').startsWith('osm-') ? ' · piste officielle' : it.auteur ? ' · de ' + esc(it.auteur) : it.recu ? ' · reçu' : ''}${it.publie ? ' · partagé ✓' : ''}</div>
+          ${it.note ? `<div style="font-size:14px;color:#4f3b2d;margin-top:4px">${esc(it.note)}</div>` : ''}</div>${etoile(it.id)}</div>
           <div class="rang" style="grid-template-columns:1fr 1fr 52px">
             <button class="btn foret" data-suivre="${it.id}" style="height:44px;font-size:15px">Suivre</button>
             <button class="btn contour" data-partager="${it.id}" style="height:44px;font-size:15px">Partager</button>
@@ -947,6 +1011,7 @@ function rendreParcours() {
   $('#p-import').onclick = () => $('#fichier-gpx').click();
   const st = $('#p-stop'); if (st) st.onclick = () => { arreterGuide(); rendreParcours(); };
   $$('[data-suivre]', el).forEach(b => b.onclick = () => suivreParcours(trouve(b.dataset.suivre)));
+  lierFiltres(el, rendreParcours);
   $$('[data-partager]', el).forEach(b => b.onclick = () => partagerParcours(trouve(b.dataset.partager)));
   $$('[data-plus]', el).forEach(b => b.onclick = () => {
     const it = trouve(b.dataset.plus);
@@ -983,15 +1048,18 @@ function suivreParcours(it) {
 }
 function afficherGuide() {
   if (!B.carte) { setTimeout(afficherGuide, 150); return; }
-  if (P.couche) { P.couche.remove(); P.couche = null; } if (P.depart) { P.depart.remove(); P.depart = null; }
+  if (P.couche) { P.couche.remove(); P.couche = null; } if (P.bord) { P.bord.remove(); P.bord = null; } if (P.depart) { P.depart.remove(); P.depart = null; }
   if (!P.guide) return;
   const officiel = String(P.guide.source || P.guide.id || '').startsWith('osm-');
-  P.couche = L.polyline(P.guide.trace, officiel ? { color: '#7b3fbf', weight: 7, opacity: 0.9 } : { color: COULEUR_MEMBRES, weight: 7, opacity: 0.9, dashArray: '10 8' }).addTo(B.carte);
+  /* Le parcours suivi : gros trait rouge vif bordé de blanc, qu'on ne peut confondre avec rien d'autre. */
+  if (P.bord) { P.bord.remove(); P.bord = null; }
+  P.bord = L.polyline(P.guide.trace, { color: '#ffffff', weight: 11, opacity: 0.95, interactive: false }).addTo(B.carte);
+  P.couche = L.polyline(P.guide.trace, { color: '#d62828', weight: 6, opacity: 1 }).addTo(B.carte);
   P.depart = L.circleMarker(P.guide.trace[0], { radius: 9, color: '#fff', weight: 3, fillColor: '#2f5d3a', fillOpacity: 1 }).addTo(B.carte).bindTooltip('Départ');
   B.carte.fitBounds(P.couche.getBounds(), { padding: [30, 30] }); B.suivre = false;
 }
 function redessinerGuide() {
-  if (P.couche) P.couche.setLatLngs(P.guide.trace);
+  if (P.couche) P.couche.setLatLngs(P.guide.trace); if (P.bord) P.bord.setLatLngs(P.guide.trace);
   if (P.depart) P.depart.setLatLng(P.guide.trace[0]);
 }
 function arreterGuide() { effacerApproche(); P.guide = null; P.rejoint = false; P.sensOk = false; P.cible = null; if (P.couche) P.couche.remove(); if (P.depart) P.depart.remove(); P.couche = P.depart = null; panneauBalade(); }
@@ -1841,7 +1909,8 @@ function rendreCommunaute() {
   const el = $('#ecran-parcours'), fo = forumD();
   chargerCommunaute();
   let liste = (PC.liste || []).filter(x => !fo.masques.includes('p:' + x.id));
-  if (PC.ici) liste = liste.map(x => Object.assign({ loin: distanceGPS(PC.ici, [x.lat, x.lon]) }, x)).sort((a, b) => a.loin - b.loin);
+  if (ici()) liste = liste.map(x => Object.assign({ loin: distanceGPS(ici(), [x.lat, x.lon]) }, x));
+  liste = trierParcours(liste, x => 'm:' + x.id, x => isFinite(x.lat) ? [x.lat, x.lon] : null);
   const deja = idd => D.itineraires.find(x => x.source === idd || x.publie === idd);
   el.innerHTML = `${ongletsParcours('tous')}
     <div class="section" style="display:flex;flex-direction:column;gap:12px">
@@ -1849,8 +1918,9 @@ function rendreCommunaute() {
       ${PC.erreur ? `<div class="alerte">${esc(PC.erreur)}</div>` : ''}
       ${!PC.liste && !PC.erreur ? '<p class="petit" style="text-align:center;margin:30px 0">Chargement des parcours…</p>' : ''}
       ${PC.liste && !liste.length ? '<p style="margin:0">Aucun itinéraire partagé par les membres pour l\'instant. Enregistre ta prochaine balade : elle sera la première !</p>' : ''}
-      ${liste.map(x => { const a = deja(x.id), moi = x.uid === F.uid; return `<div class="carte-blanche" style="display:flex;flex-direction:column;gap:8px">
-        <div><div class="titre" style="font-weight:800;font-size:18px">${esc(x.nom)}</div>
+      ${liste.length > 1 ? barreFiltres() : ''}
+      ${liste.map(x => { const a = deja(x.id), moi = x.uid === F.uid; return `<div class="carte-blanche" ${attrsParcours('m:' + x.id, x.nom, x.distance, isFinite(x.lat) ? [x.lat, x.lon] : null)} style="display:flex;flex-direction:column;gap:8px">
+        <div><div style="display:flex;gap:8px;align-items:flex-start"><div class="titre" style="font-weight:800;font-size:18px;flex:1;min-width:0">${esc(x.nom)}</div>${etoile('m:' + x.id)}</div>
         <div class="petit">Itinéraire de ${moi ? 'toi' : esc(x.auteur || 'un membre')} · ${km(x.distance)} km${x.loin != null ? ' · à ' + km(x.loin) + ' km de toi' : ''}</div>
         ${x.note ? `<div style="font-size:14px;color:#4f3b2d;margin-top:4px">${esc(x.note)}</div>` : ''}${ligneAvis(x.id)}</div>
         <div class="rang" style="grid-template-columns:1fr 52px">
@@ -1862,6 +1932,7 @@ function rendreCommunaute() {
     </div>`;
   lierOnglets(el);
   lierAvis(el, rendreCommunaute);
+  lierFiltres(el, rendreCommunaute);
   const t = idd => (PC.liste || []).find(x => x.id === idd);
   const cm = $('#c-maj'); if (cm) cm.onclick = () => { PC.liste = null; chargerCommunaute(true); rendreCommunaute(); };
   $$('[data-cajout]', el).forEach(b => b.onclick = () => {
@@ -1893,7 +1964,7 @@ function majCoucheMembres() {
   const fo = forumD();
   PC.liste.filter(x => !fo.masques.includes('p:' + x.id)).forEach(x => {
     const tr = decoder(x.pts); if (tr.length < 2) return;
-    L.polyline(tr, { color: COULEUR_MEMBRES, weight: 5, opacity: 0.8 })
+    L.polyline(tr, { color: COULEUR_MEMBRES, weight: 3.5, opacity: 0.75 })
       .bindPopup(`<strong>${esc(x.nom)}</strong><br>Itinéraire de ${esc(x.uid === F.uid ? 'toi' : (x.auteur || 'un membre'))} · ${km(x.distance)} km<br><span style="font-size:12px">Pour le suivre : onglet Parcours › Itinéraires des membres</span>`)
       .addTo(B.membres);
   });

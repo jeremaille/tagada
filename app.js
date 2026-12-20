@@ -1782,18 +1782,21 @@ function forumAccueil() {
 }
 function forumSalon() {
   const fo = forumD();
-  $('#fo-bas').innerHTML = `<div style="display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--ligne);background:#fff">
+  $('#fo-bas').innerHTML = `<div id="fo-apercu" hidden></div><div style="display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--ligne);background:#fff">
+    <button id="fo-photo" aria-label="Ajouter une photo" style="flex:none;width:44px;height:44px;border:2px solid #d9a732;border-radius:12px;background:#fff;font-size:20px">📷</button>
     <textarea id="fo-texte" maxlength="500" rows="1" placeholder="Écris ton message…" style="flex:1;min-height:44px;max-height:120px;resize:none;border:1px solid #d9cbbb;border-radius:12px;padding:10px 12px;font:inherit;font-size:16px"></textarea>
     <button class="btn laiton" id="fo-envoyer" style="width:auto;height:44px">Envoyer</button></div>
     <div class="petit" style="padding:0 14px 6px;background:#fff">Tu écris en tant que <b>${esc(fo.pseudo)}</b> · <a href="#" id="fo-changer" style="text-decoration:underline">changer</a></div>`;
   const ta = $('#fo-texte');
   ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
   $('#fo-envoyer').onclick = forumEnvoyer;
+  $('#fo-photo').onclick = forumChoisirPhoto;
+  F.photo = '';
   $('#fo-changer').onclick = e => { e.preventDefault(); fo.accepte = false; sauver(); forumArreter(); rendreForum(); };
   forumListe();
   if (!navigator.onLine) { forumEtat('Pas de connexion internet'); }
   forumEcouter();
-  forumDemarrer().then(surveillerBlocage).catch(() => {});
+  forumDemarrer().then(() => { surveillerBlocage(); purgerVieillesPhotos(); }).catch(() => {});
 }
 function forumEcouter() {
   forumDemarrer().then(() => {
@@ -1824,12 +1827,13 @@ function forumListe() {
     const moi = m.uid === F.uid;
     return `<div style="display:flex;flex-direction:column;align-items:${moi ? 'flex-end' : 'flex-start'};margin-bottom:10px">
       <div class="petit" style="margin:0 6px 2px"><b style="color:var(--cuir)">${esc(m.pseudo)}</b> · ${heureMsg(m)}</div>
-      <div style="max-width:85%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;${moi ? 'background:var(--cuir);color:#fff;border-bottom-right-radius:4px' : 'background:var(--sable);border-bottom-left-radius:4px'}">${esc(m.texte)}</div>
+      <div style="max-width:85%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;${moi ? 'background:var(--cuir);color:#fff;border-bottom-right-radius:4px' : 'background:var(--sable);border-bottom-left-radius:4px'}">${m.photo ? `<img src="${m.photo}" alt="Photo de ${esc(m.pseudo)}" data-fophoto="${esc(m.id)}" style="display:block;width:220px;max-width:100%;max-height:260px;object-fit:cover;border-radius:10px;margin:-3px -6px ${m.texte !== '📷 Photo' ? '6px' : '-3px'};cursor:pointer">` : ''}${m.photo && m.texte === '📷 Photo' ? '' : esc(m.texte)}</div>
       <div style="display:flex;gap:4px">${moi ? `<button data-fo="eff" data-id="${esc(m.id)}" class="fo-act">Effacer</button>`
         : estAdmin() ? `<button data-fo="adm" data-id="${esc(m.id)}" class="fo-act" style="color:#b3261e">🗑 Effacer (admin)</button><button data-fo="blq" data-id="${esc(m.id)}" data-uid="${esc(m.uid || '')}" data-pseudo="${esc(m.pseudo || '')}" class="fo-act" style="color:#b3261e">🚫 Bloquer</button>`
         : `<button data-fo="sig" data-id="${esc(m.id)}" class="fo-act">Signaler</button>`}</div></div>`;
   }).join('') : `<div class="petit" style="text-align:center;margin-top:40px">${F.ecoute ? 'Aucun message pour l\'instant. Lance la discussion !' : 'Chargement des messages…'}</div>`;
   const bp = $('#fo-plus', corps); if (bp) bp.onclick = () => { F.limite += 30; const h = corps.scrollHeight; if (F.ecoute) { F.ecoute(); F.ecoute = null; } F.garder = h; forumEcouter(); };
+  $$('[data-fophoto]', corps).forEach(im => im.onclick = () => { const m = F.messages.find(x => x.id === im.dataset.fophoto); if (m) voirPhotoForum(m); });
   $$('[data-fo]', corps).forEach(b => b.onclick = () => {
     const a = b.dataset.fo;
     if (a === 'eff') forumEffacer(b.dataset.id); else if (a === 'adm') forumEffacer(b.dataset.id, true);
@@ -1839,16 +1843,78 @@ function forumListe() {
   else if (bas || !F.vu) { corps.scrollTop = corps.scrollHeight; F.vu = F.messages.length > 0; }
 }
 function forumEnvoyer() {
-  const fo = forumD(), ta = $('#fo-texte'), texte = ta.value.trim();
-  if (!texte) return;
+  const fo = forumD(), ta = $('#fo-texte'), photo = F.photo || '';
+  let texte = ta.value.trim();
+  if (!texte && !photo) return;
+  if (!texte) texte = '📷 Photo';
   if (texte.length > 500) { toast('Message trop long (500 caractères au maximum).'); return; }
   if (Date.now() - F.dernierEnvoi < 5000) { toast('Attends quelques secondes avant le message suivant.'); return; }
   if (!F.uid) { toast(navigator.onLine ? 'Connexion au forum en cours, réessaie.' : 'Pas de connexion internet.'); return; }
   if (F.bloque) { toast('L\'administrateur t\'a bloqué : tu ne peux plus écrire.'); return; }
   const fb = window.TagadaFirebase;
   F.dernierEnvoi = Date.now(); ta.value = ''; ta.style.height = 'auto';
-  fb.addDoc(fb.collection(F.db, 'messages'), { pseudo: fo.pseudo, texte, uid: F.uid, cree: fb.serverTimestamp() })
-    .catch(() => { ta.value = texte; toast('Le message n\'a pas pu être envoyé.'); });
+  const doc = { pseudo: fo.pseudo, texte, uid: F.uid, cree: fb.serverTimestamp() };
+  if (photo) { doc.photo = photo; F.photo = ''; forumApercu(); toast('Envoi de la photo…'); }
+  fb.addDoc(fb.collection(F.db, 'messages'), doc)
+    .catch(() => { ta.value = texte === '📷 Photo' ? '' : texte; if (photo) { F.photo = photo; forumApercu(); } toast('Le message n\'a pas pu être envoyé.'); });
+}
+/* ---------- PHOTOS DU FORUM ----------
+   Réduite (1 000 px, ~150 Ko) et rangée avec le message : reste dans la partie gratuite de Firebase.
+   Les photos de plus d'un mois sont effacées automatiquement (par l'application de l'administrateur). */
+function forumChoisirPhoto() {
+  if (F.bloque) { toast('L\'administrateur t\'a bloqué : tu ne peux plus écrire.'); return; }
+  const champ = document.createElement('input'); champ.type = 'file'; champ.accept = 'image/*';
+  champ.onchange = () => {
+    const f = champ.files[0]; if (!f) return;
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = () => {
+      let q = 0.72, k = Math.min(1, 1000 / Math.max(img.width, img.height)), data = '';
+      for (let essai = 0; essai < 4; essai++) {
+        const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); data = cv.toDataURL('image/jpeg', q);
+        if (data.length <= 380000) break; q -= 0.1; k *= 0.85;
+      }
+      URL.revokeObjectURL(url);
+      if (data.length > 380000) { toast('Photo trop lourde, essaie-en une autre.'); return; }
+      F.photo = data; forumApercu();
+    };
+    img.onerror = () => toast('Impossible de lire cette photo.');
+    img.src = url;
+  };
+  champ.click();
+}
+function forumApercu() {
+  const a = $('#fo-apercu'); if (!a) return;
+  if (!F.photo) { a.hidden = true; a.innerHTML = ''; return; }
+  a.hidden = false;
+  a.innerHTML = `<div style="display:flex;gap:10px;align-items:center;padding:8px 12px;background:#fff;border-top:1px solid var(--ligne)">
+    <img src="${F.photo}" alt="" style="width:64px;height:64px;object-fit:cover;border-radius:10px;border:2px solid #d9a732">
+    <span class="petit" style="flex:1">Photo prête. Ajoute un mot si tu veux, puis <b>Envoyer</b>.<br>Elle sera visible par tous les cavaliers.</span>
+    <button id="fo-photo-x" aria-label="Retirer la photo" style="border:0;background:none;font-size:22px;color:var(--doux)">✕</button></div>`;
+  $('#fo-photo-x').onclick = () => { F.photo = ''; forumApercu(); };
+}
+function voirPhotoForum(m) {
+  fenetre(`<div class="petit"><b style="color:var(--cuir)">${esc(m.pseudo)}</b> · ${heureMsg(m)}</div>
+    <img src="${m.photo}" alt="" style="width:100%;border-radius:12px">
+    ${m.texte && m.texte !== '📷 Photo' ? `<p style="margin:0;white-space:pre-wrap">${esc(m.texte)}</p>` : ''}
+    <button class="btn laiton" id="ph-enr">📥 Enregistrer dans mon téléphone</button>
+    <button class="btn contour" id="ph-ok">Fermer</button>`, b => {
+    $('#ph-ok', b).onclick = fermer;
+    $('#ph-enr', b).onclick = () => {
+      const nom = 'tagada-' + (m.pseudo || 'photo').replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '-' + Date.now() + '.jpg';
+      try { if (natif && natif.enregistrerPhoto) { toast(natif.enregistrerPhoto(nom, m.photo.split(',')[1]) ? 'Photo enregistrée dans ta galerie (dossier Tagada)' : 'Impossible d\'enregistrer la photo.'); return; } } catch (e) {}
+      if (natif) { toast('Mets à jour l\'application Tagada pour enregistrer les photos.'); return; }
+      const a = document.createElement('a'); a.href = m.photo; a.download = nom; document.body.appendChild(a); a.click(); a.remove(); toast('Photo téléchargée');
+    };
+  });
+}
+/* L'application de l'administrateur fait le ménage : photos de plus de 31 jours effacées. */
+function purgerVieillesPhotos() {
+  if (!estAdmin() || F.purge) return; F.purge = true;
+  const fb = window.TagadaFirebase, limite = Date.now() - 31 * 24 * 3600 * 1000;
+  fb.getDocs(fb.query(fb.collection(F.db, 'messages'), fb.orderBy('cree', 'asc'), fb.limit(60))).then(snap => {
+    snap.docs.forEach(d => { const m = d.data(); if (m.photo && m.cree && m.cree.toMillis && m.cree.toMillis() < limite) fb.deleteDoc(d.ref).catch(() => {}); });
+  }).catch(() => {});
 }
 function forumEffacer(mid, admin, ensuite) {
   confirmer(admin ? 'Effacer ce message pour tous les cavaliers ? (administrateur)' : 'Effacer ton message pour tout le monde ?', () => {

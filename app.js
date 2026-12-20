@@ -1744,9 +1744,11 @@ function heureMsg(m) {
 function rendreForum() {
   const fo = forumD(), el = $('#ecran-forum');
   el.innerHTML = `<div class="entete bandeau" style="flex:none;--photo:url(img/entete-forum.jpg)"><div class="titre" style="font-weight:800;font-size:22px;color:var(--or)">Forum des cavaliers</div>
-    <div class="sur" id="fo-etat">En direct · entre cavaliers</div></div>
+    <div class="sur" id="fo-etat">En direct · entre cavaliers</div>
+    ${estAdmin() ? '<button class="btn contour" id="fo-mod" style="width:auto;height:36px;font-size:13px;margin-top:8px;background:#fff">🛡️ Modération</button>' : ''}</div>
     <div id="fo-corps" style="flex:1;overflow-y:auto;padding:12px 16px"></div>
     <div id="fo-bas" style="flex:none"></div>`;
+  const mb = $('#fo-mod'); if (mb) mb.onclick = () => forumDemarrer().then(fenetreModeration).catch(() => toast('Connexion impossible.'));
   if (!fo.pseudo || !fo.accepte) { forumAccueil(); return; }
   forumSalon();
 }
@@ -1786,6 +1788,7 @@ function forumSalon() {
   forumListe();
   if (!navigator.onLine) { forumEtat('Pas de connexion internet'); }
   forumEcouter();
+  forumDemarrer().then(surveillerBlocage).catch(() => {});
 }
 function forumEcouter() {
   forumDemarrer().then(() => {
@@ -1817,10 +1820,16 @@ function forumListe() {
     return `<div style="display:flex;flex-direction:column;align-items:${moi ? 'flex-end' : 'flex-start'};margin-bottom:10px">
       <div class="petit" style="margin:0 6px 2px"><b style="color:var(--cuir)">${esc(m.pseudo)}</b> · ${heureMsg(m)}</div>
       <div style="max-width:85%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;${moi ? 'background:var(--cuir);color:#fff;border-bottom-right-radius:4px' : 'background:var(--sable);border-bottom-left-radius:4px'}">${esc(m.texte)}</div>
-      <button data-fo="${moi ? 'eff' : 'sig'}" data-id="${esc(m.id)}" style="background:none;border:0;font-size:12px;color:var(--doux);padding:4px 6px">${moi ? 'Effacer' : 'Signaler'}</button></div>`;
+      <div style="display:flex;gap:4px">${moi ? `<button data-fo="eff" data-id="${esc(m.id)}" class="fo-act">Effacer</button>`
+        : estAdmin() ? `<button data-fo="adm" data-id="${esc(m.id)}" class="fo-act" style="color:#b3261e">🗑 Effacer (admin)</button><button data-fo="blq" data-id="${esc(m.id)}" data-uid="${esc(m.uid || '')}" data-pseudo="${esc(m.pseudo || '')}" class="fo-act" style="color:#b3261e">🚫 Bloquer</button>`
+        : `<button data-fo="sig" data-id="${esc(m.id)}" class="fo-act">Signaler</button>`}</div></div>`;
   }).join('') : `<div class="petit" style="text-align:center;margin-top:40px">${F.ecoute ? 'Aucun message pour l\'instant. Lance la discussion !' : 'Chargement des messages…'}</div>`;
   const bp = $('#fo-plus', corps); if (bp) bp.onclick = () => { F.limite += 30; const h = corps.scrollHeight; if (F.ecoute) { F.ecoute(); F.ecoute = null; } F.garder = h; forumEcouter(); };
-  $$('[data-fo]', corps).forEach(b => b.onclick = () => b.dataset.fo === 'eff' ? forumEffacer(b.dataset.id) : forumSignaler(b.dataset.id));
+  $$('[data-fo]', corps).forEach(b => b.onclick = () => {
+    const a = b.dataset.fo;
+    if (a === 'eff') forumEffacer(b.dataset.id); else if (a === 'adm') forumEffacer(b.dataset.id, true);
+    else if (a === 'blq') forumBloquer(b.dataset.uid, b.dataset.pseudo); else forumSignaler(b.dataset.id);
+  });
   if (F.garder) { corps.scrollTop = corps.scrollHeight - F.garder; F.garder = 0; }
   else if (bas || !F.vu) { corps.scrollTop = corps.scrollHeight; F.vu = F.messages.length > 0; }
 }
@@ -1830,16 +1839,62 @@ function forumEnvoyer() {
   if (texte.length > 500) { toast('Message trop long (500 caractères au maximum).'); return; }
   if (Date.now() - F.dernierEnvoi < 5000) { toast('Attends quelques secondes avant le message suivant.'); return; }
   if (!F.uid) { toast(navigator.onLine ? 'Connexion au forum en cours, réessaie.' : 'Pas de connexion internet.'); return; }
+  if (F.bloque) { toast('L\'administrateur t\'a bloqué : tu ne peux plus écrire.'); return; }
   const fb = window.TagadaFirebase;
   F.dernierEnvoi = Date.now(); ta.value = ''; ta.style.height = 'auto';
   fb.addDoc(fb.collection(F.db, 'messages'), { pseudo: fo.pseudo, texte, uid: F.uid, cree: fb.serverTimestamp() })
     .catch(() => { ta.value = texte; toast('Le message n\'a pas pu être envoyé.'); });
 }
-function forumEffacer(mid) {
-  confirmer('Effacer ton message pour tout le monde ?', () => {
+function forumEffacer(mid, admin, ensuite) {
+  confirmer(admin ? 'Effacer ce message pour tous les cavaliers ? (administrateur)' : 'Effacer ton message pour tout le monde ?', () => {
     const fb = window.TagadaFirebase;
-    fb.deleteDoc(fb.doc(F.db, 'messages', mid)).then(() => toast('Message effacé.')).catch(() => toast('Impossible d\'effacer pour l\'instant.'));
+    fb.deleteDoc(fb.doc(F.db, 'messages', mid)).then(() => { toast('Message effacé.'); if (ensuite) ensuite(); }).catch(() => toast('Impossible d\'effacer pour l\'instant.'));
   }, 'Effacer');
+}
+/* ---------- Modération (administrateur) ---------- */
+function forumBloquer(uid, pseudo) {
+  if (!uid) { toast('Ce cavalier ne peut pas être identifié.'); return; }
+  confirmer(`Bloquer « ${pseudo || 'ce cavalier'} » ? Il pourra encore lire le forum, mais plus écrire. Tu pourras le débloquer dans « Modération ».`, () => {
+    const fb = window.TagadaFirebase;
+    fb.setDoc(fb.doc(F.db, 'bloques', uid), { pseudo: pseudo || '', par: F.uid, cree: fb.serverTimestamp() })
+      .then(() => toast(pseudo + ' est bloqué.')).catch(() => toast('Impossible de bloquer pour l\'instant.'));
+  }, 'Bloquer');
+}
+function fenetreModeration() {
+  const fb = window.TagadaFirebase;
+  fenetre(`<h2>🛡️ Modération</h2><div id="mod-contenu" class="petit">Chargement…</div><button class="btn contour" id="mod-ok">Fermer</button>`, b => {
+    $('#mod-ok', b).onclick = fermer;
+    Promise.all([
+      fb.getDocs(fb.query(fb.collection(F.db, 'signalements'), fb.orderBy('cree', 'desc'), fb.limit(40))),
+      fb.getDocs(fb.query(fb.collection(F.db, 'bloques'), fb.limit(100)))
+    ]).then(([sg, bq]) => {
+      const sig = sg.docs.map(d => Object.assign({ id: d.id }, d.data())), blq = bq.docs.map(d => Object.assign({ id: d.id }, d.data()));
+      const texteDe = mid => { const m = F.messages.find(x => x.id === mid); return m ? `<b>${esc(m.pseudo)}</b> : « ${esc(m.texte.slice(0, 140))}${m.texte.length > 140 ? '…' : ''} »` : '<i>message déjà effacé ou trop ancien</i>'; };
+      $('#mod-contenu', b).innerHTML = `<b style="font-size:16px;color:var(--cuir)">⚠️ Messages signalés (${sig.length})</b>
+        ${sig.length ? sig.map(x => { const parc = String(x.message || '').startsWith('parcours:'); const mid = parc ? '' : x.message;
+          return `<div class="carte-blanche cadre-or" style="margin:8px 0;display:flex;flex-direction:column;gap:6px;font-size:14px">
+            <div>${parc ? '🗺️ Un parcours partagé a été signalé (onglet Itinéraires des membres).' : texteDe(mid)}</div>
+            <div class="rang r2">${!parc && F.messages.find(m => m.id === mid) ? `<button class="btn rouge" data-modeff="${esc(mid)}" data-sig="${esc(x.id)}" style="height:40px;font-size:14px">🗑 Effacer</button>` : '<span></span>'}
+            <button class="btn contour" data-modign="${esc(x.id)}" style="height:40px;font-size:14px">Ignorer</button></div></div>`; }).join('') : '<p>Aucun signalement 👍</p>'}
+        <b style="font-size:16px;color:var(--cuir);display:block;margin-top:12px">🚫 Cavaliers bloqués (${blq.length})</b>
+        ${blq.length ? blq.map(x => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0"><span>${esc(x.pseudo || 'sans pseudo')}</span><button class="btn contour" data-debl="${esc(x.id)}" style="width:auto;height:36px;font-size:13px">Débloquer</button></div>`).join('') : '<p>Personne n\'est bloqué.</p>'}`;
+      const ignorer = sid => fb.deleteDoc(fb.doc(F.db, 'signalements', sid));
+      $$('[data-modign]', b).forEach(x => x.onclick = () => ignorer(x.dataset.modign).then(() => { toast('Signalement retiré'); fenetreModeration(); }).catch(() => toast('Impossible pour l\'instant.')));
+      $$('[data-modeff]', b).forEach(x => x.onclick = () => fb.deleteDoc(fb.doc(F.db, 'messages', x.dataset.modeff)).then(() => ignorer(x.dataset.sig)).then(() => { toast('Message effacé pour tout le monde'); fenetreModeration(); }).catch(() => toast('Impossible pour l\'instant.')));
+      $$('[data-debl]', b).forEach(x => x.onclick = () => fb.deleteDoc(fb.doc(F.db, 'bloques', x.dataset.debl)).then(() => { toast('Cavalier débloqué'); fenetreModeration(); }).catch(() => toast('Impossible pour l\'instant.')));
+    }).catch(() => { $('#mod-contenu', b).textContent = 'Impossible de charger la modération. Vérifie la connexion, ou les règles Firebase.'; });
+  });
+}
+/* Un cavalier bloqué ne peut plus écrire (les règles Firebase l'empêchent aussi). */
+function surveillerBlocage() {
+  if (F.blocEcoute || !F.uid) return;
+  const fb = window.TagadaFirebase;
+  F.blocEcoute = fb.onSnapshot(fb.doc(F.db, 'bloques', F.uid), d => {
+    F.bloque = d.exists();
+    const ta = $('#fo-texte'), be = $('#fo-envoyer'); if (!ta) return;
+    ta.disabled = be.disabled = F.bloque;
+    ta.placeholder = F.bloque ? 'L\'administrateur t\'a bloqué : tu peux lire, mais plus écrire.' : 'Écris ton message…';
+  }, () => {});
 }
 function forumSignaler(mid) {
   confirmer('Signaler ce message ? Il sera caché sur ton téléphone et vérifié par l\'administrateur.', () => {

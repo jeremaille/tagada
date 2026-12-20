@@ -241,3 +241,5 @@ nav#barre svg{width:20px;height:20px}
 #legende-carte i{display:block;width:34px;flex:none;border-radius:3px}
 .leg-pt{width:34px;display:flex;justify-content:center}
 .leg-pt::before{content:"";width:12px;height:12px;border-radius:50%;background:#2b7bd6;border:3px solid #fff;box-shadow:0 0 0 1px #bbb}
+
+.fo-act{background:none;border:0;font:inherit;font-size:12px;color:var(--doux);padding:4px 6px;cursor:pointer}

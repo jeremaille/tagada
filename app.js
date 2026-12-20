@@ -1062,7 +1062,7 @@ function redessinerGuide() {
   if (P.couche) P.couche.setLatLngs(P.guide.trace); if (P.bord) P.bord.setLatLngs(P.guide.trace);
   if (P.depart) P.depart.setLatLng(P.guide.trace[0]);
 }
-function arreterGuide() { effacerApproche(); P.guide = null; P.rejoint = false; P.sensOk = false; P.cible = null; if (P.couche) P.couche.remove(); if (P.depart) P.depart.remove(); P.couche = P.depart = null; panneauBalade(); }
+function arreterGuide() { effacerApproche(); P.guide = null; P.rejoint = false; P.sensOk = false; P.cible = null; if (P.couche) P.couche.remove(); if (P.bord) P.bord.remove(); if (P.depart) P.depart.remove(); P.couche = P.bord = P.depart = null; panneauBalade(); }
 
 /* ---------- ITINÉRAIRE POUR REJOINDRE LE PARCOURS (par les chemins, avec les virages) ----------
    Calcul gratuit par le service OSRM d'OpenStreetMap (profil marche). */

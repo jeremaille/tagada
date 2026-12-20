@@ -1745,10 +1745,15 @@ function rendreForum() {
   const fo = forumD(), el = $('#ecran-forum');
   el.innerHTML = `<div class="entete bandeau" style="flex:none;--photo:url(img/entete-forum.jpg)"><div class="titre" style="font-weight:800;font-size:22px;color:var(--or)">Forum des cavaliers</div>
     <div class="sur" id="fo-etat">En direct · entre cavaliers</div>
-    ${estAdmin() ? '<button class="btn contour" id="fo-mod" style="width:auto;height:36px;font-size:13px;margin-top:8px;background:#fff">🛡️ Modération</button>' : ''}</div>
+    <div id="fo-modzone"></div></div>
     <div id="fo-corps" style="flex:1;overflow-y:auto;padding:12px 16px"></div>
     <div id="fo-bas" style="flex:none"></div>`;
-  const mb = $('#fo-mod'); if (mb) mb.onclick = () => forumDemarrer().then(fenetreModeration).catch(() => toast('Connexion impossible.'));
+  /* Le bouton Modération n'apparaît qu'une fois la connexion faite (on sait alors si tu es l'administrateur). */
+  forumDemarrer().then(() => {
+    const z = $('#fo-modzone'); if (!z || !estAdmin() || $('#fo-mod')) return;
+    z.innerHTML = '<button class="btn contour" id="fo-mod" style="width:auto;height:36px;font-size:13px;margin-top:8px;background:#fff">🛡️ Modération</button>';
+    $('#fo-mod').onclick = fenetreModeration;
+  }).catch(() => {});
   if (!fo.pseudo || !fo.accepte) { forumAccueil(); return; }
   forumSalon();
 }

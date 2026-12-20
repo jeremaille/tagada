@@ -1783,14 +1783,16 @@ function forumAccueil() {
 function forumSalon() {
   const fo = forumD();
   $('#fo-bas').innerHTML = `<div id="fo-apercu" hidden></div><div style="display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--ligne);background:#fff">
-    <button id="fo-photo" aria-label="Ajouter une photo" style="flex:none;width:44px;height:44px;border:2px solid #d9a732;border-radius:12px;background:#fff;font-size:20px">📷</button>
+    <button id="fo-photo" aria-label="Prendre une photo" style="flex:none;width:44px;height:44px;border:2px solid #d9a732;border-radius:12px;background:#fff;font-size:20px">📷</button>
+    <button id="fo-galerie" aria-label="Choisir une photo de la galerie" style="flex:none;width:44px;height:44px;border:2px solid #d9a732;border-radius:12px;background:#fff;font-size:20px">🖼️</button>
     <textarea id="fo-texte" maxlength="500" rows="1" placeholder="Écris ton message…" style="flex:1;min-height:44px;max-height:120px;resize:none;border:1px solid #d9cbbb;border-radius:12px;padding:10px 12px;font:inherit;font-size:16px"></textarea>
     <button class="btn laiton" id="fo-envoyer" style="width:auto;height:44px">Envoyer</button></div>
     <div class="petit" style="padding:0 14px 6px;background:#fff">Tu écris en tant que <b>${esc(fo.pseudo)}</b> · <a href="#" id="fo-changer" style="text-decoration:underline">changer</a></div>`;
   const ta = $('#fo-texte');
   ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
   $('#fo-envoyer').onclick = forumEnvoyer;
-  $('#fo-photo').onclick = forumChoisirPhoto;
+  $('#fo-photo').onclick = () => forumChoisirPhoto(true);
+  $('#fo-galerie').onclick = () => forumChoisirPhoto(false);
   F.photo = '';
   $('#fo-changer').onclick = e => { e.preventDefault(); fo.accepte = false; sauver(); forumArreter(); rendreForum(); };
   forumListe();
@@ -1861,9 +1863,10 @@ function forumEnvoyer() {
 /* ---------- PHOTOS DU FORUM ----------
    Réduite (1 000 px, ~150 Ko) et rangée avec le message : reste dans la partie gratuite de Firebase.
    Les photos de plus d'un mois sont effacées automatiquement (par l'application de l'administrateur). */
-function forumChoisirPhoto() {
+function forumChoisirPhoto(camera) {
   if (F.bloque) { toast('L\'administrateur t\'a bloqué : tu ne peux plus écrire.'); return; }
   const champ = document.createElement('input'); champ.type = 'file'; champ.accept = 'image/*';
+  if (camera) champ.setAttribute('capture', 'environment');   // 📷 ouvre directement l'appareil photo ; 🖼️ ouvre la galerie
   champ.onchange = () => {
     const f = champ.files[0]; if (!f) return;
     const img = new Image(), url = URL.createObjectURL(f);

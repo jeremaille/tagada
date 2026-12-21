@@ -265,6 +265,46 @@ function fer(t) { return `<img src="img/fer.jpg" alt="" width="${t}" height="${t
    réutilise ces morceaux. Aucun téléchargement en masse : seulement ce qui a été regardé. */
 const MEMOIRE_CARTE = 'tagada-cartes-v1', MAX_TUILES = 6000, RAFRAICHIR = 30 * 86400000;
 let memoireCarte = null, tuilesAjoutees = 0;
+/* Quand on choisit un parcours (avec du réseau), on range d'avance toute la carte autour du tracé,
+   pour qu'elle s'affiche même sans réseau dans les bois. Zooms 14 à 16 seulement, quelques Mo au plus. */
+function tuileDe(ll, z) {
+  const n = 2 ** z, r = ll[0] * Math.PI / 180;
+  return [Math.floor((ll[1] + 180) / 360 * n), Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n)];
+}
+function prechargerParcours(trace) {
+  if (!trace || trace.length < 2 || !navigator.onLine || !window.caches) return;
+  const urls = new Set();
+  [14, 15, 16].forEach(z => {
+    const marge = z < 16 ? 1 : 0;
+    trace.forEach(ll => {
+      const [x, y] = tuileDe(ll, z);
+      for (let dx = -marge; dx <= marge; dx++) for (let dy = -marge; dy <= marge; dy++) {
+        urls.add(`https://tile.openstreetmap.org/${z}/${x + dx}/${y + dy}.png`);
+        urls.add(`https://tile.waymarkedtrails.org/riding/${z}/${x + dx}/${y + dy}.png`);
+      }
+    });
+  });
+  const liste = [...urls].slice(0, 1200);
+  let nouvelles = 0;
+  ouvrirMemoire().then(c => {
+    if (!c) return;
+    let i = 0;
+    const suivant = () => {
+      if (i >= liste.length || !navigator.onLine) return Promise.resolve();
+      const url = liste[i++];
+      return c.match(url).then(r => {
+        if (r && Date.now() - Number(r.headers.get('x-tagada-date') || 0) < RAFRAICHIR) return;
+        return fetch(url, { mode: 'cors', credentials: 'omit' }).then(rep => rep.ok ? rep.blob().then(b => {
+          nouvelles++;
+          return c.put(url, new Response(b, { headers: { 'Content-Type': b.type || 'image/png', 'x-tagada-date': String(Date.now()) } }));
+        }) : null);
+      }).catch(() => {}).then(suivant);
+    };
+    return Promise.all([suivant(), suivant(), suivant()]).then(() => {
+      if (nouvelles) { toast('🗺️ Carte du parcours gardée dans le téléphone, même sans réseau ✓'); nettoyerMemoire(c); }
+    });
+  }).catch(() => {});
+}
 function ouvrirMemoire() { if (!memoireCarte && window.caches) memoireCarte = caches.open(MEMOIRE_CARTE).catch(() => null); return memoireCarte || Promise.resolve(null); }
 function nettoyerMemoire(c) { c.keys().then(k => { const trop = k.length - MAX_TUILES; for (let i = 0; i < trop; i++) c.delete(k[i]); }).catch(() => {}); }
 L.TileLayer.Memoire = L.TileLayer.extend({
@@ -279,7 +319,10 @@ L.TileLayer.Memoire = L.TileLayer.extend({
       c.match(cle).then(r => {
         const age = r ? Date.now() - Number(r.headers.get('x-tagada-date') || 0) : Infinity;
         if (r && (age < RAFRAICHIR || !navigator.onLine)) { r.blob().then(montrer, direct); return; }
-        fetch(url, { mode: 'cors', credentials: 'omit' }).then(rep => {
+        /* Réseau d'abord ; s'il ne répond pas en 4 secondes (bois, mauvais signal), on prend la carte gardée. */
+        const ctl = window.AbortController ? new AbortController() : null, minut = ctl && setTimeout(() => ctl.abort(), 4000);
+        fetch(url, { mode: 'cors', credentials: 'omit', signal: ctl ? ctl.signal : undefined }).then(rep => {
+          clearTimeout(minut);
           if (!rep.ok) throw new Error('http');
           return rep.blob().then(b => {
             montrer(b);
@@ -1045,6 +1088,7 @@ function suivreParcours(it) {
   P.guide = it; P.hors = 0; P.alerte = false; P.arrive = false; P.rejoint = false; P.sensOk = false; P.angle = null;
   calculerCumul();
   aller('balade'); afficherGuide();
+  prechargerParcours(it.trace);
 }
 function afficherGuide() {
   if (!B.carte) { setTimeout(afficherGuide, 150); return; }

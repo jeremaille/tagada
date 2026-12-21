@@ -1481,6 +1481,7 @@ function rendreCompte() {
     <div class="rubrique" style="padding:14px;display:flex;flex-direction:column;gap:10px">
       <b style="font-size:17px">⚙️ Réglages</b>
       ${natif && natif.configurerNotif ? `<label style="display:flex;gap:10px;align-items:center;font-size:15px"><input type="checkbox" id="c-notifforum" style="width:22px;height:22px" ${D.reglages.notifForum !== false ? 'checked' : ''}> 🔔 Me prévenir des nouveaux messages du forum</label>` : ''}
+      <button class="btn contour" id="c-pseudo" style="font-size:15px">✏️ Pseudo du forum : ${forumD().pseudo ? esc(forumD().pseudo) + ' · changer' : 'choisir'}</button>
       <button class="btn contour" id="c-codepoche" style="font-size:15px">🔒 Code du mode poche${D.reglages.codePoche ? ' : changer' : ' : choisir'}</button>
       <button class="btn contour" id="c-ident" style="font-size:15px">🆔 Mon identifiant Tagada${estAdmin() ? ' (administrateur ✓)' : ''}</button>
     </div>
@@ -1489,6 +1490,7 @@ function rendreCompte() {
   $('#cp-retour').onclick = () => aller('ecurie');
   $('#c-ident').onclick = montrerIdentifiant;
   const nf = $('#c-notifforum'); if (nf) nf.onchange = () => { D.reglages.notifForum = nf.checked; sauver(); configurerNotifForum(); toast(nf.checked ? 'Tu seras prévenu des nouveaux messages' : 'Notifications du forum coupées'); };
+  $('#c-pseudo').onclick = () => demanderPseudo(() => { rendreCompte(); toast('Pseudo changé ✓ Tes prochains messages porteront ce nom.'); });
   $('#c-codepoche').onclick = () => choisirCodePoche(() => rendreCompte());
   $('#c-export').onclick = () => enregistrerFichier('tagada-sauvegarde-' + aujourdHui() + '.json', JSON.stringify(D), 'application/json');
   $('#c-import').onclick = () => $('#fichier-sauvegarde').click();
@@ -1832,14 +1834,13 @@ function forumSalon() {
     <button id="fo-galerie" aria-label="Choisir une photo de la galerie" style="flex:none;width:44px;height:44px;border:2px solid #d9a732;border-radius:12px;background:#fff;font-size:20px">🖼️</button>
     <textarea id="fo-texte" maxlength="500" rows="1" placeholder="Écris ton message…" style="flex:1;min-height:44px;max-height:120px;resize:none;border:1px solid #d9cbbb;border-radius:12px;padding:10px 12px;font:inherit;font-size:16px"></textarea>
     <button class="btn laiton" id="fo-envoyer" style="width:auto;height:44px">Envoyer</button></div>
-    <div class="petit" style="padding:0 14px 6px;background:#fff">Tu écris en tant que <b>${esc(fo.pseudo)}</b> · <a href="#" id="fo-changer" style="text-decoration:underline">changer</a></div>`;
+    `;
   const ta = $('#fo-texte');
   ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
   $('#fo-envoyer').onclick = forumEnvoyer;
   $('#fo-photo').onclick = () => forumChoisirPhoto(true);
   $('#fo-galerie').onclick = () => forumChoisirPhoto(false);
   F.photo = '';
-  $('#fo-changer').onclick = e => { e.preventDefault(); fo.accepte = false; sauver(); forumArreter(); rendreForum(); };
   forumListe();
   if (!navigator.onLine) { forumEtat('Pas de connexion internet'); }
   forumEcouter();
@@ -2107,7 +2108,7 @@ function coder(tr) { return tr.map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5))
 function decoder(t) { return String(t || '').split(';').map(x => x.split(',').map(Number)).filter(p => p.length === 2 && isFinite(p[0]) && isFinite(p[1])); }
 function demanderPseudo(ensuite) {
   fenetre(`<h2>Ton pseudo</h2><p style="margin:0 0 8px">Il sera affiché avec tes parcours partagés et dans le forum.</p>
-    <label class="champ">Pseudo (2 à 24 lettres)<input id="ps-v" maxlength="24" placeholder="ex. Cavalier de Cerfontaine"></label>
+    <label class="champ">Pseudo (2 à 24 lettres)<input id="ps-v" maxlength="24" value="${esc(forumD().pseudo || '')}" placeholder="ex. Cavalier de Cerfontaine"></label>
     <div class="rang r2" style="margin-top:10px"><button class="btn contour" id="ps-non">Annuler</button><button class="btn laiton" id="ps-oui">Valider</button></div>`, b => {
     $('#ps-non', b).onclick = fermer;
     $('#ps-oui', b).onclick = () => { const v = $('#ps-v', b).value.replace(/\s+/g, ' ').trim(); if (pseudoReserve(v)) return; if (v.length < 2) { toast('Choisis un pseudo de 2 lettres au moins.'); return; } forumD().pseudo = v; sauver(); fermer(); ensuite(); };

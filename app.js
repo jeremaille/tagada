@@ -1799,7 +1799,7 @@ function forumSalon() {
   forumListe();
   if (!navigator.onLine) { forumEtat('Pas de connexion internet'); }
   forumEcouter();
-  forumDemarrer().then(() => { surveillerBlocage(); purgerVieillesPhotos(); }).catch(() => {});
+  forumDemarrer().then(() => { surveillerBlocage(); purgerVieillesPhotos(); annivVerifier(); }).catch(() => {});
 }
 function forumEcouter() {
   forumDemarrer().then(() => {
@@ -1895,17 +1895,18 @@ function annivVerifier() {
     const naiss = +c.naissance.slice(0, 4);
     return c.naissance.slice(5) === md && naiss < an && D.anniv[c.nom + '|' + c.naissance] !== an;
   });
-  if (!fetes.length) return;
+  if (!fetes.length || F.annivEnCours) return;
+  F.annivEnCours = true;
   forumDemarrer().then(() => {
     if (F.bloque) return;
     const fb = window.TagadaFirebase;
-    fetes.reduce((suite, c) => suite.then(() => photoAnniv(c.photo).then(photo => {
+    return fetes.reduce((suite, c) => suite.then(() => photoAnniv(c.photo).then(photo => {
       const age = an - +c.naissance.slice(0, 4), nom = c.nom.replace(/\s+/g, ' ').trim().slice(0, 40);
       const doc = { pseudo: 'Tagada', texte: `🎂 Joyeux anniversaire ${nom} ! ${age} an${age > 1 ? 's' : ''} aujourd'hui !`, uid: F.uid, cree: fb.serverTimestamp(), auto: 'anniv' };
       if (photo) doc.photo = photo;
       return fb.addDoc(fb.collection(F.db, 'messages'), doc).then(() => { D.anniv[c.nom + '|' + c.naissance] = an; sauver(); });
-    })), Promise.resolve()).catch(() => {});
-  }).catch(() => {});
+    })), Promise.resolve()).catch(e => { if (estAdmin()) toast('🎂 Vœux non envoyés : ' + ((e && (e.code || e.message)) || 'erreur')); });
+  }).catch(() => {}).then(() => { F.annivEnCours = false; });
 }
 function forumEnvoyer() {
   const fo = forumD(), ta = $('#fo-texte'), photo = F.photo || '';

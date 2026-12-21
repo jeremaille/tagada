@@ -884,7 +884,7 @@ function enregistrerParcours(trace, nomDefaut) {
     $('#p-non', b).onclick = fermer;
     $('#p-oui', b).onclick = () => {
       const pub = $('#p-pub', b).checked, ps = $('#p-pseudo', b);
-      if (pub && ps) { const v = ps.value.replace(/\s+/g, ' ').trim(); if (v.length < 2) { toast('Choisis un pseudo de 2 lettres au moins.'); return; } fo.pseudo = v; }
+      if (pub && ps) { const v = ps.value.replace(/\s+/g, ' ').trim(); if (pseudoReserve(v)) return; if (v.length < 2) { toast('Choisis un pseudo de 2 lettres au moins.'); return; } fo.pseudo = v; }
       const tr = simplifier(trace);
       const it = { id: id(), nom: $('#p-nom', b).value.trim() || nomDefaut, note: $('#p-note', b).value.trim(), date: aujourdHui(), distance: Math.round(longueur(tr)), trace: tr };
       D.itineraires.push(it); sauver(); fermer();
@@ -1775,6 +1775,7 @@ function forumAccueil() {
     <button class="btn cuir" id="fo-entrer">Entrer dans le forum</button></div>`;
   $('#fo-entrer').onclick = () => {
     const p = $('#fo-pseudo').value.replace(/\s+/g, ' ').trim();
+    if (pseudoReserve(p)) return;
     if (p.length < 2 || p.length > 24) { toast('Choisis un pseudo de 2 à 24 lettres.'); return; }
     if (!$('#fo-ok').checked) { toast('Coche la case pour accepter les règles.'); return; }
     fo.pseudo = p; fo.accepte = true; sauver(); rendreForum();
@@ -1827,6 +1828,7 @@ function forumListe() {
   const plus = F.plein && F.limite < 300 ? '<div style="text-align:center;margin-bottom:10px"><button id="fo-plus" class="puce" style="border:0">Voir les messages plus anciens</button></div>' : '';
   corps.innerHTML = vis.length ? plus + vis.map(m => {
     const moi = m.uid === F.uid;
+    if (m.auto === 'anniv') return bulleAnniv(m, moi);
     return `<div style="display:flex;flex-direction:column;align-items:${moi ? 'flex-end' : 'flex-start'};margin-bottom:10px">
       <div class="petit" style="margin:0 6px 2px"><b style="color:var(--cuir)">${esc(m.pseudo)}</b> · ${heureMsg(m)}</div>
       <div style="max-width:85%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;${moi ? 'background:var(--cuir);color:#fff;border-bottom-right-radius:4px' : 'background:var(--sable);border-bottom-left-radius:4px'}">${m.photo ? `<img src="${m.photo}" alt="Photo de ${esc(m.pseudo)}" data-fophoto="${esc(m.id)}" style="display:block;width:220px;max-width:100%;max-height:260px;object-fit:cover;border-radius:10px;margin:-3px -6px ${m.texte !== '📷 Photo' ? '6px' : '-3px'};cursor:pointer">` : ''}${m.photo && m.texte === '📷 Photo' ? '' : esc(m.texte)}</div>
@@ -1843,6 +1845,67 @@ function forumListe() {
   });
   if (F.garder) { corps.scrollTop = corps.scrollHeight - F.garder; F.garder = 0; }
   else if (bas || !F.vu) { corps.scrollTop = corps.scrollHeight; F.vu = F.messages.length > 0; }
+}
+/* ---------- ANNIVERSAIRES DES CHEVAUX ----------
+   Le jour de l'anniversaire, l'application du propriétaire publie un message signé « Tagada ».
+   Seule l'application peut écrire sous ce nom (règles Firebase + pseudo réservé). */
+function pseudoReserve(v) {
+  if (/^\s*tagada\s*$/i.test(v || '')) { toast('« Tagada » est réservé à l\'application. Choisis un autre pseudo.'); return true; }
+  return false;
+}
+function bulleAnniv(m, moi) {
+  const r = /Joyeux anniversaire (.+?) ! (\d+) ans?/.exec(m.texte || '') || [];
+  const nom = r[1] || 'notre ami', age = r[2] || '';
+  const d = m.cree && m.cree.toDate ? m.cree.toDate() : new Date();
+  const fete = d.toDateString() === new Date().toDateString();
+  const confettis = fete ? ['#d9a732', '#d4537e', '#7f77dd', '#d9a732', '#1d9e75', '#d4537e', '#d9a732']
+    .map((c, i) => `<span class="cf" style="left:${6 + i * 14}%;background:${c};animation-delay:${(i * 0.47) % 2.4}s"></span>`).join('') : '';
+  const act = moi ? `<button data-fo="eff" data-id="${esc(m.id)}" class="fo-act">Effacer</button>`
+    : estAdmin() ? `<button data-fo="adm" data-id="${esc(m.id)}" class="fo-act" style="color:#b3261e">🗑 Effacer (admin)</button>` : '';
+  return `<div style="display:flex;flex-direction:column;align-items:center;margin:4px 0 14px">
+    <div class="bulle-anniv">${confettis}
+      <div class="ba-tete"><span class="ba-avatar">🎉</span><span class="bonbon ba-nom">Tagada</span></div>
+      ${m.photo ? `<img src="${m.photo}" alt="Photo de ${esc(nom)}" data-fophoto="${esc(m.id)}" class="ba-photo">` : '<div class="ba-photo ba-vide">🐴</div>'}
+      <div class="bonbon ba-voeu">🎂 Joyeux anniversaire ${esc(nom)} !</div>
+      ${age ? `<div class="bonbon ba-age">${esc(age)} an${age === '1' ? '' : 's'}</div><div class="ba-auj">${fete ? 'aujourd\'hui' : heureMsg(m).split(' · ')[0]}</div>` : ''}
+    </div>
+    ${act ? `<div style="display:flex;gap:4px">${act}</div>` : ''}</div>`;
+}
+function photoAnniv(src) {
+  return new Promise(ok => {
+    if (!src) { ok(''); return; }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const k = Math.min(1, 480 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const d = c.toDataURL('image/jpeg', 0.72); ok(d.length <= 380000 ? d : '');
+      } catch (e) { ok(''); }
+    };
+    img.onerror = () => ok(''); img.src = src;
+  });
+}
+function annivVerifier() {
+  const fo = forumD(); if (!fo.pseudo || !fo.accepte) return;   // seulement pour ceux qui ont rejoint le forum
+  const auj = new Date(), an = auj.getFullYear(), md = String(auj.getMonth() + 1).padStart(2, '0') + '-' + String(auj.getDate()).padStart(2, '0');
+  D.anniv = D.anniv || {};
+  const fetes = [paquetActif()].concat(D.autres || []).map(pk => pk && pk.cheval).filter(c => {
+    if (!c || !c.nom || !/^\d{4}-\d{2}-\d{2}$/.test(c.naissance || '')) return false;
+    const naiss = +c.naissance.slice(0, 4);
+    return c.naissance.slice(5) === md && naiss < an && D.anniv[c.nom + '|' + c.naissance] !== an;
+  });
+  if (!fetes.length) return;
+  forumDemarrer().then(() => {
+    if (F.bloque) return;
+    const fb = window.TagadaFirebase;
+    fetes.reduce((suite, c) => suite.then(() => photoAnniv(c.photo).then(photo => {
+      const age = an - +c.naissance.slice(0, 4), nom = c.nom.replace(/\s+/g, ' ').trim().slice(0, 40);
+      const doc = { pseudo: 'Tagada', texte: `🎂 Joyeux anniversaire ${nom} ! ${age} an${age > 1 ? 's' : ''} aujourd'hui !`, uid: F.uid, cree: fb.serverTimestamp(), auto: 'anniv' };
+      if (photo) doc.photo = photo;
+      return fb.addDoc(fb.collection(F.db, 'messages'), doc).then(() => { D.anniv[c.nom + '|' + c.naissance] = an; sauver(); });
+    })), Promise.resolve()).catch(() => {});
+  }).catch(() => {});
 }
 function forumEnvoyer() {
   const fo = forumD(), ta = $('#fo-texte'), photo = F.photo || '';
@@ -2002,7 +2065,7 @@ function demanderPseudo(ensuite) {
     <label class="champ">Pseudo (2 à 24 lettres)<input id="ps-v" maxlength="24" placeholder="ex. Cavalier de Cerfontaine"></label>
     <div class="rang r2" style="margin-top:10px"><button class="btn contour" id="ps-non">Annuler</button><button class="btn laiton" id="ps-oui">Valider</button></div>`, b => {
     $('#ps-non', b).onclick = fermer;
-    $('#ps-oui', b).onclick = () => { const v = $('#ps-v', b).value.replace(/\s+/g, ' ').trim(); if (v.length < 2) { toast('Choisis un pseudo de 2 lettres au moins.'); return; } forumD().pseudo = v; sauver(); fermer(); ensuite(); };
+    $('#ps-oui', b).onclick = () => { const v = $('#ps-v', b).value.replace(/\s+/g, ' ').trim(); if (pseudoReserve(v)) return; if (v.length < 2) { toast('Choisis un pseudo de 2 lettres au moins.'); return; } forumD().pseudo = v; sauver(); fermer(); ensuite(); };
   });
 }
 function publierParcours(it) {
@@ -2597,6 +2660,7 @@ charger();
 aller('ecurie');
 setTimeout(() => verifierRappels(), 2500);
 if (D.reglages.compte) setTimeout(() => forumDemarrer().catch(() => {}), 1500);
+setTimeout(annivVerifier, 5000);   // 🎂 anniversaire d'un cheval aujourd'hui ?
 /* Notifications du forum (application Android) : Crinière vérifie le forum toutes les 15 minutes, même fermée. */
 function configurerNotifForum() {
   if (!natif || !natif.configurerNotif) return;

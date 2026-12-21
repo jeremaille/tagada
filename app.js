@@ -1832,11 +1832,11 @@ function forumSalon() {
   $('#fo-bas').innerHTML = `<div id="fo-apercu" hidden></div><div style="display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--ligne);background:#fff">
     <button id="fo-photo" aria-label="Prendre une photo" style="flex:none;width:44px;height:44px;border:2px solid #d9a732;border-radius:12px;background:#fff;font-size:20px">📷</button>
     <button id="fo-galerie" aria-label="Choisir une photo de la galerie" style="flex:none;width:44px;height:44px;border:2px solid #d9a732;border-radius:12px;background:#fff;font-size:20px">🖼️</button>
-    <textarea id="fo-texte" maxlength="500" rows="1" placeholder="Écris ton message…" style="flex:1;min-height:44px;max-height:120px;resize:none;border:1px solid #d9cbbb;border-radius:12px;padding:10px 12px;font:inherit;font-size:16px"></textarea>
+    <textarea id="fo-texte" maxlength="500" rows="1" placeholder="Message…" style="flex:1;min-width:0;box-sizing:border-box;height:44px;min-height:44px;max-height:120px;resize:none;border:1px solid #d9cbbb;border-radius:12px;padding:11px 12px;font:inherit;font-size:16px;line-height:20px;overflow-y:hidden"></textarea>
     <button class="btn laiton" id="fo-envoyer" style="width:auto;height:44px">Envoyer</button></div>
     `;
   const ta = $('#fo-texte');
-  ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
+  ta.oninput = () => { ta.style.height = '44px'; const h = Math.min(120, Math.max(44, ta.scrollHeight + 2)); ta.style.height = h + 'px'; ta.style.overflowY = h >= 120 ? 'auto' : 'hidden'; };
   $('#fo-envoyer').onclick = forumEnvoyer;
   $('#fo-photo').onclick = () => forumChoisirPhoto(true);
   $('#fo-galerie').onclick = () => forumChoisirPhoto(false);
@@ -1911,7 +1911,7 @@ function bulleAnniv(m, moi) {
     <div class="bulle-anniv">${confettis}
       <div class="ba-tete"><span class="ba-avatar">🎉</span><span class="bonbon ba-nom">Tagada</span></div>
       ${m.photo ? `<img src="${m.photo}" alt="Photo de ${esc(nom)}" data-fophoto="${esc(m.id)}" class="ba-photo">` : '<div class="ba-photo ba-vide">🐴</div>'}
-      <div class="bonbon ba-voeu">🎂 Joyeux anniversaire ${esc(nom)} !</div>
+      <div class="bonbon ba-voeu">🎂 Joyeux anniversaire ${esc(nom)}&nbsp;!</div>
       ${age ? `<div class="bonbon ba-age">${esc(age)} an${age === '1' ? '' : 's'}</div><div class="ba-auj">${fete ? 'aujourd\'hui' : heureMsg(m).split(' · ')[0]}</div>` : ''}
     </div>
     ${act ? `<div style="display:flex;gap:4px">${act}</div>` : ''}</div>`;
@@ -1963,7 +1963,7 @@ function forumEnvoyer() {
   if (!F.uid) { toast(navigator.onLine ? 'Connexion au forum en cours, réessaie.' : 'Pas de connexion internet.'); return; }
   if (F.bloque) { toast('L\'administrateur t\'a bloqué : tu ne peux plus écrire.'); return; }
   const fb = window.TagadaFirebase;
-  F.dernierEnvoi = Date.now(); ta.value = ''; ta.style.height = 'auto';
+  F.dernierEnvoi = Date.now(); ta.value = ''; ta.style.height = '44px';
   const doc = { pseudo: fo.pseudo, texte, uid: F.uid, cree: fb.serverTimestamp() };
   if (photo) { doc.photo = photo; F.photo = ''; forumApercu(); toast('Envoi de la photo…'); }
   fb.addDoc(fb.collection(F.db, 'messages'), doc)
@@ -2076,7 +2076,7 @@ function surveillerBlocage() {
     F.bloque = d.exists();
     const ta = $('#fo-texte'), be = $('#fo-envoyer'); if (!ta) return;
     ta.disabled = be.disabled = F.bloque;
-    ta.placeholder = F.bloque ? 'L\'administrateur t\'a bloqué : tu peux lire, mais plus écrire.' : 'Écris ton message…';
+    ta.placeholder = F.bloque ? 'L\'administrateur t\'a bloqué : tu peux lire, mais plus écrire.' : 'Message…';
   }, () => {});
 }
 function forumSignaler(mid) {
